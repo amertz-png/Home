@@ -216,7 +216,8 @@ void main() {
 	a *= 1.0 - aCurve.w * ( 0.5 + 0.5 * sin( uTime * 31.0 + aLife.x * 97.0 + position.x * 23.0 ) );
 	vColor = vec4( col, a );
 	vRot = vec3( cos( ang ), sin( ang ), squeeze );
-	vCell = vec2( mod( aLife.z, 4.0 ), floor( aLife.z / 4.0 ) );
+	float sp = floor( aLife.z + 0.5 ), row = floor( sp * 0.25 + 0.01 );
+	vCell = vec2( sp - 4.0 * row, row );
 	gl_Position = a > 0.002 ? clip : vec4( 0.0, 0.0, 2.0, 1.0 );
 	gl_PointSize = px;
 }`;
