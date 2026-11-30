@@ -1,14 +1,18 @@
 // Breach Night — mixed-reality round-based zombie survival for the Quest browser (WebXR).
 // The dead come through the real doors and windows of your room; points buy guns, perks and upgrades off your walls.
 import * as THREE from 'three';
-import { makeRenderer, fitToWindow, xrSupport, startXR, Controllers, UIPanel, makePanel, roundRect, Sfx, clamp } from '../lib/xrkit.js?v=2';
-import { WEAPONS, WI, WALL_ORDER, CRATE_PRICE, BENCH_PRICES, BENCH_MULT, AMMO_PRICE_FRAC, PERKS, POWERUPS, POINTS, ZTYPES, DIFFICULTY, roundSpec, pickType } from './data.js?v=2';
-import { parseRoom, fallbackRoom, virtualOpenings, layoutSlots, wallPanels } from './room.js?v=2';
-import { TEX, FOG, portalMaterial, Horde, Particles, Decals, Debris, GlowSegs, buildGun, bakeModel, merge } from './gfx.js?v=2';
+import { makeRenderer, fitToWindow, xrSupport, startXR, Controllers, UIPanel, makePanel, roundRect, Sfx, clamp } from '../lib/xrkit.js?v=3';
+import { WEAPONS, WI, WALL_ORDER, CRATE_PRICE, BENCH_PRICES, BENCH_MULT, AMMO_PRICE_FRAC, PERKS, POWERUPS, DROPS, POINTS, ZTYPES, HIT_ZONES, DIFFICULTY, FIRE, roundSpec, pickType } from './data.js?v=3';
+import { parseRoom, fallbackRoom, virtualOpenings, layoutSlots, wallPanels } from './room.js?v=3';
+import { TEX, FOG, portalMaterial, Horde, Particles, Decals, Debris, GlowSegs, buildGun, bakeModel, merge } from './gfx.js?v=3';
+import { ctx } from './core/ctx.js?v=3';
+import { settings } from './core/settings.js?v=3';
+import { initQuality, setTier, prepareSession, attachSession, qualityFrame, perf } from './core/quality.js?v=3';
 
 const MAXZ = 32, LANE = 9, PLANK_HP = 3;
 const params = new URLSearchParams(location.search);
-const opt = { difficulty: 'normal', dot: true, depth: false, bot: params.has('bot') };
+// Page options. difficulty and dot are views of the persisted settings (kept for older callers): game code reads `settings`.
+const opt = { depth: false, bot: params.has('bot'), get difficulty() { return settings.difficulty; }, set difficulty(v) { settings.set('difficulty', v); }, get dot() { return settings.aimDot; }, set dot(v) { settings.set('aimDot', v); } };
 
 const renderer = makeRenderer({ alpha: true });
 const scene = new THREE.Scene();
@@ -27,6 +31,13 @@ const _a = V(), _b = V(), _c = V(), _d = V(), _e = V(), _f = V(), _g = V(), _m =
 const UP = new THREE.Vector3(0, 1, 0);
 const headPos = V(), headDir = V();
 
+// Shared context (core/ctx.js): engine objects now, game state and room as soon as they exist below.
+// The functions are declarations further down this file (hoisted), registered here so other modules can call them.
+const time = ctx.time;
+Object.assign(ctx, { THREE, renderer, scene, camera, controllers, opt, headPos, headDir });
+Object.assign(ctx.fn, { hurtZombie, killZombie, explode, hurtPlayer, award, wallHit, rayZombies, say, giveWeapon, equip, interact, repairPlank, repairAll, newGame, gameOver, clearField });
+initQuality(renderer);
+
 // Preview-only backdrop (desktop / plain VR): passthrough replaces this on the headset.
 const previewEnv = new THREE.Group(); scene.add(previewEnv);
 previewEnv.add(new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2).translate(0, -0.01, 0), new THREE.MeshLambertMaterial({ color: 0x4a4640 })));
@@ -42,20 +53,30 @@ const debris = new Debris(scene, 48), segs = new GlowSegs(scene, 96);
 // Room
 // =====================================================================================
 const room = new THREE.Group(); scene.add(room);
-const R = { walls: [], openings: [], stations: [], info: 'No room yet', real: false, found: null };
+const R = { walls: [], openings: [], stations: [], info: 'No room yet', real: false, found: null, ceil: 2.7, hit: null };
+ctx.R = R;
 const occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
 const woodMat = new THREE.MeshLambertMaterial({ map: TEX.wood, color: 0xd9c4a8 }), frameMat = new THREE.MeshLambertMaterial({ map: TEX.wood, color: 0x8a7460 });
 const glassMat = new THREE.MeshPhongMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.32, shininess: 90, side: THREE.DoubleSide, depthWrite: false });
+// GPU resources that outlive a room or a hand: everything else under `room` / a hand is disposed when it is rebuilt.
+const shared = new Set([occluderMat, woodMat, frameMat, glassMat, ...Object.values(TEX)]);
+function disposeTree(root) {
+  root.traverse((o) => {
+    if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose();
+    const m = o.material; if (m && !shared.has(m)) { if (m.map && !shared.has(m.map)) m.map.dispose(); m.dispose(); }
+  });
+}
 const basis = (obj, right, n, x, y, z) => { obj.matrixAutoUpdate = false; obj.matrix.makeBasis(right, UP, n).setPosition(x, y, z); obj.matrixWorldNeedsUpdate = true; };
 
 function buildRoom(walls, openings, info) {
-  room.clear(); R.walls = []; R.openings = []; R.stations = []; R.info = info; holes.clear(); splats.clear();
+  disposeTree(room); room.clear(); R.walls = []; R.openings = []; R.stations = []; R.info = info; R.ceil = 0; holes.clear(); splats.clear();
   walls.forEach((w, wi) => {
     const n = V().set(w.nx, 0, w.nz), right = V().set(w.nz, 0, -w.nx), c = V().set(w.cx, 0, w.cz), { panels, H } = wallPanels(w, openings, wi);
     const wg = new THREE.Group(); basis(wg, right, n, c.x, 0, c.z); room.add(wg);
     for (const p of panels) { if (p.x1 - p.x0 < 0.002 || p.y1 - p.y0 < 0.002) continue; const m = new THREE.Mesh(new THREE.PlaneGeometry(p.x1 - p.x0, p.y1 - p.y0), occluderMat); m.position.set((p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2, 0); m.renderOrder = -10; m.frustumCulled = false; wg.add(m); }
-    R.walls.push({ c, n, right, w: w.w, h: H, open: [] });
+    R.walls.push({ c, n, right, w: w.w, h: H, open: [] }); R.ceil = Math.max(R.ceil, H);
   });
+  if (!R.walls.length) R.ceil = 2.7;
   for (const o of openings) {
     const wall = R.walls[o.wall], pos = V().copy(wall.c).addScaledVector(wall.right, o.u), g = new THREE.Group(); basis(g, wall.right, wall.n, pos.x, 0, pos.z); room.add(g);
     const portal = new THREE.Mesh(new THREE.PlaneGeometry(o.w, o.h), portalMaterial(pos, wall.right, wall.n)); portal.position.set(0, o.y0 + o.h / 2, -0.004); portal.renderOrder = -20; g.add(portal);
@@ -76,34 +97,53 @@ function buildRoom(walls, openings, info) {
     const op = { pos, n: wall.n, right: wall.right, w: o.w, h: o.h, y0: o.y0, kind: o.kind, real: o.real, planks, group: g, u: o.u, wall };
     R.openings.push(op); wall.open.push(op);
   }
-  buildStations(layoutSlots(walls, openings));
+  buildStations(layoutSlots(walls, openings, WALL_ORDER.length));
+  ctx.emit('roomBuilt');
 }
 
-// Ray vs room walls. Returns distance to the first solid wall (Infinity if the ray leaves through an opening or hits nothing).
-const wallHitInfo = { n: V(), p: V() };
-function wallHit(o, d, maxT = 60) {
-  let best = Infinity;
-  for (const w of R.walls) {
-    const dn = d.dot(w.n); if (dn > -1e-4) continue; // only walls we are looking at from inside
-    const t = _g.copy(w.c).sub(o).dot(w.n) / dn; if (t <= 0.01 || t >= best || t > maxT) continue;
-    _g.copy(o).addScaledVector(d, t); const y = _g.y, u = _g.sub(w.c).dot(w.right);
-    if (Math.abs(u) > w.w / 2 || y < 0 || y > w.h) continue;
-    if (w.open.some((op) => Math.abs(u - op.u) < op.w / 2 && y > op.y0 && y < op.y0 + op.h)) return Infinity; // straight out through a doorway or window
-    best = t; wallHitInfo.n.copy(w.n); wallHitInfo.p.copy(o).addScaledVector(d, t);
+// Ray vs the room: walls, floor (y = 0) and ceiling. Returns the distance to the first solid surface, or Infinity
+// when the ray leaves through a doorway or window first (or hits nothing within maxT). After a finite result,
+// wallHitInfo (also ctx.R.hit) holds the point, the surface normal and surface: 'wall' | 'floor' | 'ceiling'.
+// Scans often list one physical wall twice (a few centimetres apart): an opening is a hole through every wall
+// plane that lies close to it, and the result does not depend on the order of the walls.
+const wallHitInfo = { n: V(), p: V(), surface: 'wall' }, _wh = V(), _wo = V();
+R.hit = wallHitInfo;
+function inOpening(p, w) { // is point p (on wall w's plane) inside a door or window of this wall or of a duplicate of it?
+  for (let i = 0; i < R.openings.length; i++) {
+    const op = R.openings[i]; if (op.n.dot(w.n) < 0.9) continue;
+    _wo.copy(p).sub(op.pos);
+    if (Math.abs(_wo.dot(op.n)) < 0.3 && Math.abs(_wo.dot(op.right)) < op.w / 2 && p.y > op.y0 && p.y < op.y0 + op.h) return true;
   }
+  return false;
+}
+function wallHit(o, d, maxT = 60) {
+  let best = Infinity, exit = Infinity, hitWall = null;
+  for (let i = 0; i < R.walls.length; i++) {
+    const w = R.walls[i], dn = d.dot(w.n); if (dn > -1e-4) continue; // only walls we are looking at from inside
+    const t = _wh.copy(w.c).sub(o).dot(w.n) / dn; if (t <= 0.01 || t > maxT || (t >= best && t >= exit)) continue;
+    _wh.copy(o).addScaledVector(d, t); const u = _wo.copy(_wh).sub(w.c).dot(w.right);
+    if (Math.abs(u) > w.w / 2 || _wh.y < 0 || _wh.y > w.h) continue;
+    if (inOpening(_wh, w)) { if (t < exit) exit = t; } // straight out through a doorway or window
+    else if (t < best) { best = t; hitWall = w; }
+  }
+  // floor and ceiling, as far as the nearest wall or the opening the ray leaves through
+  const lim = Math.min(best, exit, maxT), tf = d.y < -1e-4 ? -o.y / d.y : d.y > 1e-4 ? (R.ceil - o.y) / d.y : Infinity;
+  if (tf > 0.01 && tf < lim) { wallHitInfo.surface = d.y < 0 ? 'floor' : 'ceiling'; wallHitInfo.n.set(0, d.y < 0 ? 1 : -1, 0); wallHitInfo.p.copy(o).addScaledVector(d, tf); return tf; }
+  if (exit < best) return Infinity;
+  if (hitWall) { wallHitInfo.surface = 'wall'; wallHitInfo.n.copy(hitWall.n); wallHitInfo.p.copy(o).addScaledVector(d, best); }
   return best;
 }
 
 // ---- wall stations: weapon buys, Mystery Crate, Overclock bench, perk dispensers
 const displayCache = new Map();
-const displayGun = (wi) => { if (!displayCache.has(wi)) displayCache.set(wi, bakeModel(buildGun(WEAPONS[wi]))); return displayCache.get(wi); };
+const displayGun = (wi) => { if (!displayCache.has(wi)) { const m = bakeModel(buildGun(WEAPONS[wi])); shared.add(m.geometry); shared.add(m.material); displayCache.set(wi, m); } return displayCache.get(wi); };
 function buildStations(slots) {
   const order = WALL_ORDER.slice(0, slots.length);
   order.forEach((key, i) => {
     const s = slots[i], [kind, id] = key.includes(':') ? key.split(':') : [key, ''], n = V().set(s.nx, 0, s.nz), right = V().set(s.nz, 0, -s.nx);
-    const g = new THREE.Group(); basis(g, right, n, s.x + n.x * 0.012, 1.32, s.z + n.z * 0.012); room.add(g);
+    const g = new THREE.Group(); basis(g, right, n, s.x + n.x * 0.012, s.y, s.z + n.z * 0.012); room.add(g);
     const panel = makePanel(0.6, 0.42, 640, { transparent: true }); g.add(panel.mesh);
-    const st = { kind, id, wi: kind === 'w' ? WI[id] : -1, g, panel, pos: V().set(s.x + n.x * 0.1, 1.32, s.z + n.z * 0.1), n, hot: 0, key: '', busy: 0, show: null };
+    const st = { kind, id, wi: kind === 'w' ? WI[id] : -1, g, panel, pos: V().set(s.x + n.x * 0.1, s.y, s.z + n.z * 0.1), n, row: s.row, hot: 0, key: '', busy: 0, show: null };
     if (kind === 'w') { st.show = displayGun(st.wi).clone(); st.show.position.set(0, -0.005, 0.06); g.add(st.show); }
     if (kind === 'crate') { const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.16), woodMat); box.position.set(0, -0.03, 0.08); g.add(box); st.box = box; st.slot = new THREE.Group(); st.slot.position.set(0, 0.2, 0.1); g.add(st.slot); }
     if (kind === 'bench') { const b = new THREE.Mesh(merge([new THREE.BoxGeometry(0.34, 0.04, 0.14).translate(0, -0.02, 0.08), new THREE.BoxGeometry(0.1, 0.1, 0.1).translate(0, 0.05, 0.08), new THREE.CylinderGeometry(0.06, 0.06, 0.03, 12).rotateX(Math.PI / 2).translate(0, 0.05, 0.14)]), new THREE.MeshPhongMaterial({ color: 0x7a5cff, emissive: 0x2a1466, shininess: 60 })); b.position.y = 0.02; g.add(b); st.box = b; }
@@ -146,7 +186,7 @@ function drawStation(st) {
 // =====================================================================================
 // Zombies
 // =====================================================================================
-const zombies = [];
+const zombies = ctx.zombies;
 for (let i = 0; i < MAXZ; i++) zombies.push({ i, state: 'dead', pos: V(), head: V(), chestA: V(), chestB: V(), skin: new THREE.Color(), shirt: new THREE.Color(), pants: new THREE.Color() });
 let aliveCount = 0;
 const alive = (z) => z.state !== 'dead' && z.state !== 'dying';
@@ -154,7 +194,7 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 function spawnZombie(typeName, op, hpMul) {
   const z = zombies.find((q) => q.state === 'dead'); if (!z) return null;
-  const T = ZTYPES[typeName], D = DIFFICULTY[opt.difficulty], poses = [1.45, 1.45, 1.0, 0.35];
+  const T = ZTYPES[typeName], D = DIFFICULTY[settings.difficulty], poses = [1.45, 1.45, 1.0, 0.35];
   Object.assign(z, {
     state: 'approach', type: T, typeName, op, hp: T.hp * hpMul, speed: T.speed * D.speed * (0.88 + Math.random() * 0.24), runner: typeName === 'runner',
     lat: (Math.random() - 0.5) * Math.max(0.1, op.w - 0.5), depth: LANE - Math.random() * 1.5, yaw: 0, climb: 0, moving: 1,
@@ -163,11 +203,13 @@ function spawnZombie(typeName, op, hpMul) {
   });
   if (Math.random() < 0.12) z[Math.random() < 0.5 ? 'armL' : 'armR'] = -99; // some arrive already missing an arm
   z.skin.set(T.skin).offsetHSL((Math.random() - 0.5) * 0.04, 0, (Math.random() - 0.5) * 0.08); z.shirt.set(pick(T.shirt)); z.pants.set(pick(T.pants));
+  // pose it now: it is hittable this very frame and must not carry the previous owner's hit zones
+  z.pos.set(op.pos.x + op.right.x * z.lat - op.n.x * z.depth, 0, op.pos.z + op.right.z * z.lat - op.n.z * z.depth); z.yaw = Math.atan2(op.n.x, op.n.z); horde.pose(z);
   aliveCount++; return z;
 }
 
 function updateZombies(dt, t) {
-  const D = DIFFICULTY[opt.difficulty];
+  const D = DIFFICULTY[settings.difficulty];
   for (const z of zombies) {
     if (z.state === 'dead') continue;
     const T = z.type; z.moving = 0;
@@ -262,16 +304,17 @@ const pointSegDist = (a, b, p) => { _d.copy(b).sub(a); const t = clamp(_e.copy(p
 // =====================================================================================
 // Damage, points, power-ups
 // =====================================================================================
-const G = { state: 'menu', round: 0, spec: null, toSpawn: 0, spawnT: 0, timer: 0, hp: 100, maxHp: 100, lastHurt: -99, points: 0, earned: 0, kills: 0, heads: 0, best: 0, t: 0, desktop: false, inv: [], perks: {}, insta: 0, double: 0, drops: 0, paused: false };
+const G = { state: 'menu', round: 0, spec: null, toSpawn: 0, spawnT: 0, timer: 0, hp: 100, maxHp: 100, lastHurt: -99, points: 0, earned: 0, kills: 0, heads: 0, best: 0, t: 0, desktop: false, inv: [], perks: {}, insta: 0, double: 0, drops: 0, plankPts: 0, paused: false };
+ctx.G = G;
 try { G.best = +localStorage.getItem('breach-night-best-round') || 0; } catch { /* storage unavailable */ }
-const hands = [];
-function award(n, at) { const v = n * (G.double > G.t ? 2 : 1); G.points += v; G.earned += v; if (at) popup(`+${v}`, at); }
+const hands = ctx.hands;
+function award(n, at) { const v = n * (G.double > time.game ? 2 : 1); G.points += v; G.earned += v; if (at) popup(`+${v}`, at); }
 
-// opts: {head, point, dir, silent, hand, melee, noPoints}
+// opts: {head, point, dir, silent, hand, melee, noPoints, nuke}
 function hurtZombie(z, amount, o = {}) {
   if (!alive(z)) return;
   if (z.frozen > 0) amount *= 4;
-  if (G.insta > G.t && !o.silent) amount = 1e6;
+  if (G.insta > time.game && !o.silent) amount = 1e6;
   z.hp -= amount; if (o.hand) z.lastHand = o.hand;
   if (!o.silent) {
     z.flash = 1; z.flinch = (Math.random() < 0.5 ? -1 : 1) * 0.6; z.slow = Math.max(z.slow, 0.2);
@@ -287,8 +330,11 @@ function killZombie(z, o = {}) {
   sfx.tone(130 + Math.random() * 40, 0.32, { slideTo: 50, gain: 0.35, type: 'sawtooth', pos: z.head });
   if (o.head) { blood.burst(z.head, 22, 3, 0.55, 0.02, 0.02, 1.1, 9.8, 1.5); sfx.burst(0.1, { freq: 500, gain: 0.5, pos: z.head }); }
   if (frozen) { glow.burst(z.chestB, 30, 3.5, 0.6, 0.9, 1, 0.7, 6, 1); sfx.burst(0.25, { freq: 6000, gain: 0.5, type: 'highpass', pos: z.chestB }); z.dieT = 4.2; }
-  if (z.type.boom) { const p = explode(z.chestB, 1.9, 280, 0xb6ff3a, null); if (p.distanceTo(headPos) < 1.9) hurtPlayer(16 * DIFFICULTY[opt.difficulty].dmg, p); }
-  maybeDrop(z);
+  if (!o.nuke) { // a nuke just clears the field: no bloater chain reactions, no drop rolls
+    if (z.type.boom) { const p = explode(z.chestB, 1.9, 280, 0xb6ff3a, null); if (p.distanceTo(headPos) < 1.9) hurtPlayer(16 * DIFFICULTY[settings.difficulty].dmg, p); }
+    maybeDrop(z);
+  }
+  ctx.emit('zombieKilled', z, o);
 }
 const booms = Array.from({ length: 5 }, () => { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); m.visible = false; scene.add(m); return { m, t: 0, r: 1 }; });
 let boomK = 0;
@@ -316,23 +362,24 @@ function popup(text, at) {
 // ---- power-up drops
 const drops = Array.from({ length: 4 }, () => { const p = makePanel(0.34, 0.34, 400); p.mesh.visible = false; scene.add(p.mesh); return { p, life: 0, kind: '', pos: V() }; });
 function maybeDrop(z) {
-  if (G.state !== 'wave' || G.drops >= 3 || Math.random() > 0.045) return;
+  if (G.state !== 'wave' || G.drops >= DROPS.perRound || Math.random() > DROPS.chance) return;
   const d = drops.find((q) => q.life <= 0); if (!d) return;
   const kinds = Object.keys(POWERUPS).filter((k) => !drops.some((q) => q.life > 0 && q.kind === k)); d.kind = pick(kinds); G.drops++;
   if (z.state === 'dying' && z.fog === 0 && z.depth < 0) d.pos.set(z.pos.x, 1.1, z.pos.z); else d.pos.copy(z.op.pos).addScaledVector(z.op.n, 0.8).setY(1.1);
   const P = POWERUPS[d.kind], c = d.p.ctx, W = d.p.w, hex = '#' + P.color.toString(16).padStart(6, '0'); c.clearRect(0, 0, W, W);
   const gr = c.createRadialGradient(W / 2, W / 2, 10, W / 2, W / 2, W / 2); gr.addColorStop(0, hex); gr.addColorStop(0.55, 'rgba(20,20,20,0.85)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = gr; c.fillRect(0, 0, W, W);
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '900 24px system-ui,sans-serif'; const words = P.name.split(' '); words.forEach((wd, i) => c.fillText(wd, W / 2, W / 2 + (i - (words.length - 1) / 2) * 26)); d.p.dirty();
-  d.life = 22; d.p.mesh.visible = true; d.p.mesh.position.copy(d.pos); sfx.tone(660, 0.2, { gain: 0.3 }); sfx.tone(990, 0.3, { gain: 0.3, when: 0.15 });
+  d.life = DROPS.life; d.p.mesh.visible = true; d.p.mesh.position.copy(d.pos); sfx.tone(660, 0.2, { gain: 0.3 }); sfx.tone(990, 0.3, { gain: 0.3, when: 0.15 });
 }
 function collectDrop(d) {
+  if (d.life <= 0) return; // already taken this frame (head and hand can both be in reach)
   d.life = 0; d.p.mesh.visible = false; const P = POWERUPS[d.kind];
   say(P.name, '', 2.2, '#' + P.color.toString(16).padStart(6, '0')); sfx.tone(523, 0.12, { gain: 0.4 }); sfx.tone(659, 0.12, { gain: 0.4, when: 0.1 }); sfx.tone(784, 0.3, { gain: 0.4, when: 0.2 });
   if (d.kind === 'ammo') G.inv.forEach((it) => { it.ammo = magOf(it); it.reserve = reserveMax(it); });
-  if (d.kind === 'insta') G.insta = G.t + P.time;
-  if (d.kind === 'double') G.double = G.t + P.time;
-  if (d.kind === 'boards') { repairAll(); award(200); }
-  if (d.kind === 'nuke') { for (const z of zombies) if (alive(z)) { z.burn = 2; killZombie(z, { noPoints: true }); } award(POINTS.nuke); flashLight.position.copy(headPos); flashLight.color.set(0xffffff); flashLight.intensity = 12; }
+  if (d.kind === 'insta') G.insta = time.game + P.time;
+  if (d.kind === 'double') G.double = time.game + P.time;
+  if (d.kind === 'boards') { repairAll(); award(P.points); }
+  if (d.kind === 'nuke') { for (const z of zombies) if (alive(z)) { z.burn = 2; killZombie(z, { noPoints: true, nuke: true }); } award(POINTS.nuke); flashLight.position.copy(headPos); flashLight.color.set(0xffffff); flashLight.intensity = 12; }
 }
 function updateDrops(dt, t) {
   for (const d of drops) {
@@ -354,7 +401,7 @@ const vignette = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.Mes
 vignette.position.z = -0.3; vignette.renderOrder = 50; camera.add(vignette);
 function hurtPlayer(amount, from) {
   if (G.state !== 'wave' && G.state !== 'intermission') return;
-  G.hp -= amount; G.lastHurt = G.t; vignette.material.opacity = 0.9;
+  G.hp -= amount; G.lastHurt = time.game; vignette.material.opacity = 0.9; ctx.emit('playerHurt', amount);
   sfx.tone(160, 0.2, { slideTo: 70, gain: 0.6, type: 'sawtooth' }); sfx.burst(0.12, { freq: 600, gain: 0.5 });
   for (const h of hands) rumble(h, 1, 150);
   if (G.hp <= 0) {
@@ -371,7 +418,7 @@ const magOf = (it) => Math.round(WEAPONS[it.wi].mag * (it.tier ? 1.5 : 1));
 const reserveMax = (it) => (WEAPONS[it.wi].reserve === Infinity ? Infinity : magOf(it) * WEAPONS[it.wi].reserve);
 const dmgOf = (it) => WEAPONS[it.wi].dmg * BENCH_MULT[it.tier];
 function giveWeapon(wi, h) { // returns the inventory item; swaps out a gun if the bag is full
-  const w = WEAPONS[wi]; let it = G.inv.find((q) => q.wi === wi);
+  const w = WEAPONS[wi]; let it = G.inv.find((q) => q.wi === wi); const fresh = !it;
   if (!it) {
     it = { wi, tier: 0, ammo: 0, reserve: 0 };
     if (w.kind === 'melee') { const old = G.inv.findIndex((q) => WEAPONS[q.wi].kind === 'melee'); if (old >= 0) G.inv[old] = it; else G.inv.push(it); }
@@ -382,7 +429,16 @@ function giveWeapon(wi, h) { // returns the inventory item; swaps out a gun if t
     }
   }
   it.ammo = magOf(it); it.reserve = reserveMax(it);
-  if (h) equip(h, G.inv.indexOf(it)); hands.forEach((x) => { if (x.slot >= G.inv.length) equip(x, 0); else if (x !== h) equip(x, x.slot); });
+  // Two hands never share one item. A new weapon goes to the buying hand; if the other hand was holding that slot
+  // (a new blade replacing the one it held) it takes over what the buying hand had. A refill leaves both hands alone.
+  const slot = G.inv.indexOf(it), prev = h ? h.slot : -1, other = h ? hands.find((x) => x !== h && x.slot === slot) : null;
+  if (h && (fresh || !other)) equip(h, slot);
+  for (const x of hands) {
+    if (x === h) continue;
+    if (x === other && fresh) { let to = prev; if (to < 0 || to === slot || !G.inv[to]) to = G.inv.findIndex((q, i) => i !== slot && !hands.some((y) => y !== x && y.slot === i)); equip(x, to < 0 ? slot : to); }
+    else equip(x, x.slot < G.inv.length ? x.slot : 0);
+  }
+  if (h && h.slot >= G.inv.length) equip(h, 0);
   return it;
 }
 function makeHand(aim, ctrl) {
@@ -411,7 +467,7 @@ function rumble(h, s, ms) { if (h.ctrl) controllers.pulse(h.ctrl, s, ms); }
 function drawHud(h) {
   const it = G.inv[h.slot]; if (!it) return; const w = WEAPONS[it.wi];
   const ammo = w.kind === 'melee' ? '' : h.reloadT > 0 ? 'RELOAD' : `${Math.ceil(it.ammo)}`, res = w.kind === 'melee' ? '' : it.reserve === Infinity ? '∞' : String(Math.ceil(it.reserve));
-  const buffs = (G.insta > G.t ? ` INSTA ${Math.ceil(G.insta - G.t)}` : '') + (G.double > G.t ? ` 2X ${Math.ceil(G.double - G.t)}` : '');
+  const buffs = (G.insta > time.game ? ` INSTA ${Math.ceil(G.insta - time.game)}` : '') + (G.double > time.game ? ` 2X ${Math.ceil(G.double - time.game)}` : '');
   const k = `${it.wi}|${it.tier}|${ammo}|${res}|${Math.ceil(G.hp)}|${G.maxHp}|${G.round}|${G.points}|${buffs}|${Object.keys(G.perks).join()}`;
   if (k === h.hudKey) return; h.hudKey = k;
   const c = h.hud.ctx, W = h.hud.w, H = h.hud.h; c.clearRect(0, 0, W, H);
@@ -478,7 +534,7 @@ function updateProjectiles(dt, t) {
         if (next && p.bounces-- > 0) { p.v.copy(next.chestB).sub(pos).normalize().multiplyScalar(p.w.speed); p.life = 2; } else done();
       } else if (impact || p.life <= 0) { glow.burst(pos, 8, 2, 1, 0.6, 0.2, 0.3, 4); done(); }
     } else if (p.type === 'bolt') {
-      if (struck) { hurtZombie(struck.z, 60, { point: pos, hand: p.hand }); if (alive(struck.z)) { struck.z.fuse = 0.9; struck.z.fuseDmg = p.dmg; struck.z.lastHand = p.hand; } else explode(pos, p.w.radius, p.dmg, 0xffa040, p.hand); done(); }
+      if (struck) { hurtZombie(struck.z, (p.w.impact || 60) * BENCH_MULT[p.it.tier], { point: pos, hand: p.hand }); if (alive(struck.z)) { struck.z.fuse = 0.9; struck.z.fuseDmg = p.dmg; struck.z.lastHand = p.hand; } else explode(pos, p.w.radius, p.dmg, 0xffa040, p.hand); done(); }
       else if (impact || p.life <= 0) { explode(pos, p.w.radius, p.dmg, 0xffa040, p.hand); done(); }
     } else if (p.type === 'orb') {
       if (struck || impact || p.life <= 0) { p.life = 9; p.hole = 3.2; pos.y = Math.max(pos.y, 0.9); p.v.set(0, 0, 0); sfx.tone(60, 3.2, { slideTo: 200, gain: 0.7, type: 'sawtooth', pos }); }
@@ -496,15 +552,15 @@ function shotSound(w) {
   const s = w.snd; sfx.burst(s.d, { freq: s.f, slideTo: s.f * (s.slide || 0.3), gain: 0.55 });
   if (s.low) sfx.tone(s.low, s.d * 1.1, { slideTo: s.low * 0.45, gain: 0.5, type: w.cls === 'energy' ? 'sawtooth' : 'triangle' });
 }
-function bulletImpact(dir, t) { // dust, sparks and a hole where a round meets a wall
+function bulletImpact(dir, t) { // dust, sparks and a hole where a round meets a wall, the floor or the ceiling
   const p = wallHitInfo.p, n = wallHitInfo.n; holes.add(p, n, 0.07 + Math.random() * 0.04);
-  for (let i = 0; i < 4; i++) smoke.emit(p.x, p.y, p.z, n.x * (0.3 + Math.random()) + (Math.random() - 0.5) * 0.6, Math.random() * 0.8, n.z * (0.3 + Math.random()) + (Math.random() - 0.5) * 0.6, 0.6, 0.58, 0.55, 0.5 + Math.random() * 0.4, 1.5);
+  for (let i = 0; i < 4; i++) smoke.emit(p.x, p.y, p.z, n.x * (0.3 + Math.random()) + (Math.random() - 0.5) * 0.6, n.y * 0.5 + (n.y < 0 ? -0.2 : Math.random() * 0.8), n.z * (0.3 + Math.random()) + (Math.random() - 0.5) * 0.6, 0.6, 0.58, 0.55, 0.5 + Math.random() * 0.4, 1.5);
   if (Math.random() < 0.5) glow.burst(p, 3, 2.5, 1, 0.8, 0.4, 0.15, 6, 0.5);
 }
 function fireWeapon(h, it, w) {
   aimVectors(h);
   it.ammo--; h.rv += w.kick * 1.6; h.rpv += w.kick * 7; h.flashT = w.cls === 'energy' ? 0.04 : 0.06; h.slideT = 1; if (h.gun.userData.roles.pump.length) h.pumpT = 0.0001; h.drumA += Math.PI / 3;
-  rumble(h, 0.35 + w.kick * 0.5, 30 + w.kick * 40); shotSound(w);
+  rumble(h, 0.35 + w.kick * 0.5, 30 + w.kick * 40); shotSound(w); ctx.emit('shot', h, w);
   if (w.cls !== 'energy') { flashLight.position.copy(muzzle).addScaledVector(aimDir, 0.15); flashLight.color.set(0xffc070); flashLight.intensity = 5; smoke.emit(muzzle.x, muzzle.y, muzzle.z, aimDir.x * 0.6, 0.3, aimDir.z * 0.6, 0.55, 0.55, 0.55, 0.6, -0.4); }
   else { _col.set(w.glow); glow.burst(muzzle, 5, 1.5, _col.r, _col.g, _col.b, 0.2, 0, 0); }
   if (w.kind === 'hitscan' && w.cls === 'ballistic' && !['revolver', 'sawed', 'nailer'].includes(w.id)) { // eject brass
@@ -530,7 +586,7 @@ function fireWeapon(h, it, w) {
     if (p === 0 && rayDrops(muzzle, _a)) continue;
     const wt = wallHit(muzzle, _a), wp = wt < Infinity ? wallHitInfo.p.clone() : null, wn = wt < Infinity ? wallHitInfo.n.clone() : null;
     const hits = rayZombies(muzzle, _a, Math.min(w.range, wt)).slice(0, 1 + (w.pierce || 0));
-    for (const hit of hits) { _b.copy(muzzle).addScaledVector(_a, hit.t); hurtZombie(hit.z, dmg * (hit.head ? 2.5 : 1), { head: hit.head, point: _b, dir: _a, hand: h }); if (w.pin) hit.z.slow = w.pin; }
+    for (const hit of hits) { _b.copy(muzzle).addScaledVector(_a, hit.t); hurtZombie(hit.z, dmg * (hit.head ? HIT_ZONES.head : 1), { head: hit.head, point: _b, dir: _a, hand: h }); if (w.pin) hit.z.slow = w.pin; }
     if (wp && (hits.length <= (w.pierce || 0)) && wt < w.range) { wallHitInfo.p.copy(wp); wallHitInfo.n.copy(wn); bulletImpact(_a, wt); }
     if (w.beam) { const end = Math.min(wt, 40); segs.seg(muzzle, _b.copy(muzzle).addScaledVector(_a, end), w.glow, 0.05, 0.3); segs.seg(muzzle, _b, 0xffffff, 0.015, 0.3); }
   }
@@ -593,7 +649,7 @@ function updateHand(h, dt, t) {
   const playing = (G.state === 'wave' || G.state === 'intermission') && !G.paused;
   const it = G.inv[h.slot]; if (!it || !h.gun) return;
   if (h.cycle && h.reloadT <= 0 && playing) cycleWeapon(h, h.cycle);
-  const it2 = G.inv[h.slot], w = WEAPONS[it2.wi]; h.cool -= dt;
+  const it2 = G.inv[h.slot], w = WEAPONS[it2.wi], ready = h.cool <= 0; h.cool -= dt;
   h.dot.visible = false;
   if (playing) {
     if (w.kind === 'melee') {
@@ -621,9 +677,14 @@ function updateHand(h, dt, t) {
       else {
         if (w.spin) { h.spin = clamp(h.spin + (h.trig ? dt : -dt * 2), 0, w.spin); if (h.trig && h.spin < w.spin && t > h.coneSnd) { h.coneSnd = t + 0.06; sfx.tone(200 + (h.spin / w.spin) * 500, 0.06, { gain: 0.1, type: 'sawtooth' }); } }
         const want = w.auto ? h.trig && (!w.spin || h.spin >= w.spin) : h.trigDown;
-        if (want && h.cool <= 0) { fireWeapon(h, it2, w); h.cool = 60 / (w.rpm * (G.perks.overdrive ? 1.33 : 1)); }
+        if (want && h.cool <= 0) { // exact rpm at any frame rate: carry the part of the interval already spent, and catch up within a long frame
+          const gap = 60 / (w.rpm * (G.perks.overdrive ? 1.33 : 1)); let n = 0;
+          if (ready) h.cool = 0; // the gun was idle: this shot leaves now
+          do { fireWeapon(h, it2, w); h.cool += gap; } while (w.auto && h.cool <= 0 && it2.ammo > 0 && ++n < FIRE.maxShotsPerFrame);
+          if (h.cool < 0) h.cool = 0; // never bank shots past the cap
+        }
       }
-      if (opt.dot) { // red dot on whatever the barrel is pointing at
+      if (settings.aimDot) { // red dot on whatever the barrel is pointing at
         aimVectors(h); const wt = wallHit(muzzle, aimDir), hz = rayZombies(muzzle, aimDir, Math.min(wt, 30)), d = hz.length ? hz[0].t : Math.min(wt, 30);
         if (d < 30) { h.dot.position.copy(muzzle).addScaledVector(aimDir, d - 0.02); h.dot.scale.setScalar(0.004 + d * 0.0022); h.dot.visible = true; }
       }
@@ -644,7 +705,7 @@ function updateHand(h, dt, t) {
 // ---- buying
 function interact(st, h) {
   const o = stationOffer(st, h);
-  const deny = (msg) => { sfx.tone(160, 0.12, { gain: 0.3, type: 'square' }); prompt.flash = G.t + 1.2; prompt.msg = msg; };
+  const deny = (msg) => { sfx.tone(160, 0.12, { gain: 0.3, type: 'square' }); prompt.flash = time.game + 1.2; prompt.msg = msg; };
   if (o.price < 0) return deny(o.label);
   if (G.points < o.price) return deny(`Need ${o.price} points`);
   G.points -= o.price; sfx.tone(880, 0.06, { gain: 0.3 }); sfx.tone(1320, 0.12, { gain: 0.3, when: 0.07 }); rumble(h, 0.7, 80);
@@ -653,6 +714,7 @@ function interact(st, h) {
   if (st.kind === 'bench') { const it = G.inv[h.slot]; it.tier++; it.ammo = magOf(it); it.reserve = reserveMax(it); equip(h, h.slot); glow.burst(st.pos, 40, 3, 0.7, 0.5, 1, 0.7, 0, 0.5); say('OVERCLOCKED', `${WEAPONS[it.wi].name} — tier ${it.tier}`, 2.5, '#9a7bff'); sfx.tone(220, 0.6, { slideTo: 1760, gain: 0.4, type: 'sawtooth' }); }
   if (st.kind === 'crate') { st.busy = 2.4; st.hand = h; st.rollT = 0; const pool = WEAPONS.map((w, i) => i).filter((i) => WEAPONS[i].crate && !G.inv.some((q) => q.wi === i)); st.result = pick(pool.length ? pool : [WI.ar]); }
   R.stations.forEach((s) => { s.key = ''; drawStation(s); }); hands.forEach((x) => { x.hudKey = ''; });
+  ctx.emit('purchase', st);
 }
 const prompt = makePanel(0.7, 0.12, 700, { depthTest: false }); prompt.mesh.renderOrder = 45; prompt.mesh.visible = false; scene.add(prompt.mesh); prompt.key = ''; prompt.flash = 0; prompt.msg = '';
 function updateStations(dt, t) {
@@ -669,8 +731,8 @@ function updateStations(dt, t) {
     }
   }
   if (shown && G.state !== 'over') {
-    const o = stationOffer(shown, sh), text = G.t < prompt.flash ? prompt.msg : o.price < 0 ? o.label : `${G.desktop ? 'F' : 'GRIP'} — ${o.label}  (${o.price})`, key = text + (G.points >= o.price);
-    if (key !== prompt.key) { prompt.key = key; const c = prompt.ctx; c.clearRect(0, 0, prompt.w, prompt.h); c.fillStyle = 'rgba(8,9,11,0.85)'; roundRect(c, 0, 0, prompt.w, prompt.h, 18); c.fill(); c.fillStyle = G.t < prompt.flash ? '#ff6a5a' : o.price >= 0 && G.points < o.price ? '#ff9a8a' : '#ffffff'; c.font = '700 34px system-ui,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, prompt.w / 2, prompt.h / 2, prompt.w - 24); prompt.dirty(); }
+    const o = stationOffer(shown, sh), text = time.game < prompt.flash ? prompt.msg : o.price < 0 ? o.label : `${G.desktop ? 'F' : 'GRIP'} — ${o.label}  (${o.price})`, key = text + (G.points >= o.price);
+    if (key !== prompt.key) { prompt.key = key; const c = prompt.ctx; c.clearRect(0, 0, prompt.w, prompt.h); c.fillStyle = 'rgba(8,9,11,0.85)'; roundRect(c, 0, 0, prompt.w, prompt.h, 18); c.fill(); c.fillStyle = time.game < prompt.flash ? '#ff6a5a' : o.price >= 0 && G.points < o.price ? '#ff9a8a' : '#ffffff'; c.font = '700 34px system-ui,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, prompt.w / 2, prompt.h / 2, prompt.w - 24); prompt.dirty(); }
     prompt.mesh.position.copy(shown.pos).addScaledVector(shown.n, 0.12); prompt.mesh.position.y += 0.31; prompt.mesh.lookAt(headPos.x, prompt.mesh.position.y, headPos.z); prompt.mesh.visible = true;
   } else prompt.mesh.visible = false;
 }
@@ -679,7 +741,7 @@ function updateStations(dt, t) {
 // Banner, rounds, menu
 // =====================================================================================
 const banner = makePanel(1.7, 0.6, 600, { depthTest: false }); banner.mesh.renderOrder = 60; banner.mesh.visible = false; scene.add(banner.mesh);
-let bannerUntil = 0; const _say = V();
+let bannerUntil = 0, bannerGame = false; const _say = V(); // gameplay banners run on game time (they wait while paused), the rest on wall time
 function say(title, sub = '', secs = 3, color = '#ffffff') {
   const c = banner.ctx, W = banner.w, H = banner.h; c.clearRect(0, 0, W, H);
   c.fillStyle = 'rgba(8,8,10,0.7)'; roundRect(c, 0, 0, W, H, 26); c.fill(); c.fillStyle = '#b3392c'; c.fillRect(40, 0, W - 80, 6);
@@ -688,7 +750,7 @@ function say(title, sub = '', secs = 3, color = '#ffffff') {
   banner.dirty();
   _say.copy(headDir).setY(0); if (_say.lengthSq() < 0.01) _say.set(0, 0, -1); _say.normalize();
   banner.mesh.position.copy(headPos).addScaledVector(_say, 1.9); banner.mesh.position.y = headPos.y + 0.32; banner.mesh.lookAt(headPos.x, headPos.y + 0.32, headPos.z);
-  banner.mesh.visible = true; bannerUntil = secs > 0 ? G.t + secs : Infinity;
+  banner.mesh.visible = true; bannerGame = G.state === 'wave' || G.state === 'intermission'; bannerUntil = secs > 0 ? (bannerGame ? time.game : time.t) + secs : Infinity;
 }
 function clearField() {
   for (const z of zombies) { if (z.state !== 'dead') { z.state = 'dead'; horde.hide(z.i); } } horde.commit(); aliveCount = 0;
@@ -704,9 +766,10 @@ function newGame() {
   repairAll(); menu.hide(); nextRound();
 }
 function nextRound() {
-  G.round++; G.spec = roundSpec(G.round, DIFFICULTY[opt.difficulty]); G.toSpawn = G.spec.count; G.spawnT = 0; G.state = 'intermission'; G.timer = G.round === 1 ? 6 : 9; G.drops = 0; G.plankPts = 0;
+  G.round++; G.spec = roundSpec(G.round, DIFFICULTY[settings.difficulty]); G.toSpawn = G.spec.count; G.spawnT = 0; G.state = 'intermission'; G.timer = G.round === 1 ? 6 : 9; G.drops = 0; G.plankPts = 0;
   say(`ROUND ${G.round}`, G.round === 1 ? `Watch the ${R.openings.length} boarded openings` : `${G.spec.count} incoming — spend your points`, 4.5, '#ff5a4a');
   sfx.tone(196, 0.5, { gain: 0.35, type: 'sawtooth' }); sfx.tone(147, 0.9, { gain: 0.35, type: 'sawtooth', when: 0.45 });
+  ctx.emit('roundStart', G.round);
 }
 function gameOver() {
   G.state = 'over'; G.timer = 1.2;
@@ -717,7 +780,7 @@ let groanT = 0;
 function updateGame(dt, t) {
   if (G.state === 'intermission') { if ((G.timer -= dt) <= 0) G.state = 'wave'; }
   if (G.state === 'wave') {
-    if (G.toSpawn > 0 && (G.spawnT -= dt) <= 0 && aliveCount < G.spec.maxAlive && R.openings.length) {
+    if (G.toSpawn > 0 && (G.spawnT -= dt) <= 0 && aliveCount < Math.min(G.spec.maxAlive, ctx.quality.maxZombies) && R.openings.length) {
       const op = pick(R.openings);
       if (spawnZombie(pickType(G.spec.weights), op, G.spec.hpMul)) { G.toSpawn--; G.spawnT = G.spec.interval * (0.6 + Math.random() * 0.8); }
     }
@@ -727,9 +790,8 @@ function updateGame(dt, t) {
       if (z) { const f = 60 + Math.random() * 50; sfx.tone(f, 0.7, { slideTo: f * 0.75, gain: 0.3, type: 'sawtooth', pos: z.head }); sfx.burst(0.6, { freq: 380, q: 3, type: 'bandpass', gain: 0.25, pos: z.head }); }
     }
   }
-  if (G.state === 'wave' || G.state === 'intermission') { if (G.t - G.lastHurt > 5 && G.hp < G.maxHp) G.hp = Math.min(G.maxHp, G.hp + G.maxHp * 0.12 * dt); }
+  if (G.state === 'wave' || G.state === 'intermission') { if (time.game - G.lastHurt > 5 && G.hp < G.maxHp) G.hp = Math.min(G.maxHp, G.hp + G.maxHp * 0.12 * dt); }
   vignette.material.opacity = Math.max(G.hp < G.maxHp * 0.3 && G.state !== 'over' && G.state !== 'menu' ? 0.25 + 0.1 * Math.sin(t * 6) : 0, vignette.material.opacity - dt * 1.6);
-  if (banner.mesh.visible && G.t > bannerUntil) banner.mesh.visible = false;
 }
 
 // ---- in-headset menu + tutorial
@@ -789,7 +851,7 @@ const menu = (() => {
         ['Points', '+10 a hit, +60 a kill, +100 a headshot, +130 with a blade. Repairs pay +10 a board.'],
         ['Wall buys', 'Guns hang on your walls. Point at one and squeeze GRIP to buy it — again later for ammo.'],
         ['Mystery Crate', '950 points for a random weapon, including the sci-fi ones you cannot buy anywhere else.'],
-        ['Overclock', 'Point with a gun and pay 5,000 (then 10,000) for double, then triple damage and a bigger magazine.'],
+        ['Overclock', 'Point with a gun and pay 5,000 (then 10,000) for 2x, then 3.2x damage and a bigger magazine.'],
         ['Perks', 'Iron Skin, Quick Hands, Overdrive, Second Wind, Deep Pockets. They last until you go down.'],
         ['Drops', 'Glowing pickups: Max Ammo, Insta-Kill, Double Points, Nuke, Carpenter. Walk into them or shoot them.'],
         ['Bag', 'Three guns plus one blade. Buying a fourth swaps out the gun in that hand.'],
@@ -802,13 +864,13 @@ const menu = (() => {
     if (page === 'main') {
       B.push(btn(cx, 300, 600, 'START', () => newGame(), () => true, 40));
       B.push(btn(cx, 392, 600, 'TUTORIAL — CONTROLS', () => go('controls')));
-      B.push(btn(cx, 484, 290, () => `Difficulty: ${opt.difficulty}`, () => { const k = Object.keys(DIFFICULTY); opt.difficulty = k[(k.indexOf(opt.difficulty) + 1) % k.length]; }, null, 26));
-      B.push(btn(cx + 310, 484, 290, () => `Aim dot: ${opt.dot ? 'on' : 'off'}`, () => { opt.dot = !opt.dot; }, null, 26));
+      B.push(btn(cx, 484, 290, () => `Difficulty: ${settings.difficulty}`, () => { settings.cycle('difficulty'); }, null, 26));
+      B.push(btn(cx + 310, 484, 290, () => `Aim dot: ${settings.aimDot ? 'on' : 'off'}`, () => { settings.cycle('aimDot'); }, null, 26));
       B.push(btn(cx, 576, 600, 'RESCAN ROOM', () => rescan(), null, 26));
     } else if (page === 'pause') {
       B.push(btn(cx, 300, 600, 'RESUME', () => { G.paused = false; hide(); }, () => true, 40));
       B.push(btn(cx, 392, 600, 'TUTORIAL — CONTROLS', () => go('controls')));
-      B.push(btn(cx, 484, 600, () => `Aim dot: ${opt.dot ? 'on' : 'off'}`, () => { opt.dot = !opt.dot; }, null, 26));
+      B.push(btn(cx, 484, 600, () => `Aim dot: ${settings.aimDot ? 'on' : 'off'}`, () => { settings.cycle('aimDot'); }, null, 26));
       B.push(btn(cx, 576, 600, 'QUIT TO MENU', () => { G.paused = false; G.state = 'menu'; clearField(); go('main'); }, null, 26));
     } else if (page === 'over') {
       B.push(btn(cx, 340, 600, 'PLAY AGAIN', () => newGame(), () => true, 40));
@@ -899,8 +961,9 @@ function readInput() {
   });
 }
 let lastT = 0;
-renderer.setAnimationLoop((time, frame) => {
-  const t = time / 1000, dt = Math.min(0.05, t - lastT || 0.016); lastT = t; G.t = t;
+renderer.setAnimationLoop((now, frame) => {
+  const t = now / 1000, raw = lastT ? t - lastT : 0.016, dt = Math.min(0.05, raw || 0.016); lastT = t; G.t = t;
+  time.t = t; time.dt = dt; if ((G.state === 'wave' || G.state === 'intermission') && !G.paused) time.game += dt; // game seconds stand still while paused or in a menu
   const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; camera.updateMatrixWorld();
   headPos.setFromMatrixPosition(cam.matrixWorld); { const e = cam.matrixWorld.elements; headDir.set(-e[8], -e[9], -e[10]).normalize(); }
   sfx.setListener(cam);
@@ -910,7 +973,7 @@ renderer.setAnimationLoop((time, frame) => {
     readInput();
     const active = (G.state === 'wave' || G.state === 'intermission');
     if (active && hands.some((h) => h.stickDown)) { G.paused = !G.paused; if (G.paused) menu.show('pause'); else menu.hide(); }
-    for (const h of hands) { h.aim.updateWorldMatrix(true, false); if (G.desktop || h.ctrl.connected) updateHand(h, dt, t); }
+    for (const h of hands) { h.aim.updateWorldMatrix(true, false); if (G.desktop || h.ctrl.connected) updateHand(h, dt, t); else h.dot.visible = false; }
     updateMenu();
     if (active && !G.paused) { updateGame(dt, t); updateProjectiles(dt, t); updateZombies(dt, t); updateDrops(dt, t); updateStations(dt, t); }
     else if (G.state === 'over') { for (const z of zombies) if (z.state !== 'dead') horde.pose(z); horde.commit(); }
@@ -919,25 +982,45 @@ renderer.setAnimationLoop((time, frame) => {
     for (const b of booms) { if (b.t > 0) { b.t += dt; const u = b.t / 0.3; b.m.scale.setScalar(b.r * Math.min(1, u * 1.2)); b.m.material.opacity = Math.max(0, 0.75 * (1 - u)); if (u >= 1) { b.t = 0; b.m.visible = false; } } }
     for (const q of popups) { if (q.t > 0) { q.t -= dt; q.p.mesh.position.y += dt * 0.55; q.p.mesh.lookAt(headPos); q.p.mesh.material.opacity = Math.min(1, q.t * 3); if (q.t <= 0) q.p.mesh.visible = false; } }
   }
+  if (banner.mesh.visible && (bannerGame ? time.game : t) > bannerUntil) banner.mesh.visible = false;
   renderer.render(scene, camera);
+  qualityFrame(raw);
 });
 
 // =====================================================================================
 // Page UI + session start
 // =====================================================================================
 const overlay = document.getElementById('overlay'), statusEl = document.getElementById('status');
-function readOptions() { opt.difficulty = document.getElementById('opt-diff').value; opt.dot = document.getElementById('opt-dot').value === 'on'; opt.depth = document.getElementById('opt-depth').value === 'on'; }
-function clearHands() { hands.forEach((h) => { h.root.removeFromParent(); h.dot.removeFromParent(); h.laser.removeFromParent(); }); hands.length = 0; }
+// The page <select>s and the in-headset menu both write the persisted settings; the page follows any change.
+const selDiff = document.getElementById('opt-diff'), selDot = document.getElementById('opt-dot'), selQuality = document.getElementById('opt-quality');
+function syncPage() { selDiff.value = settings.difficulty; selDot.value = settings.aimDot ? 'on' : 'off'; if (selQuality) selQuality.value = settings.quality; }
+function readOptions() { settings.set('difficulty', selDiff.value); settings.set('aimDot', selDot.value); if (selQuality) settings.set('quality', selQuality.value); opt.depth = document.getElementById('opt-depth').value === 'on'; }
+selDiff.addEventListener('change', readOptions); selDot.addEventListener('change', readOptions); if (selQuality) selQuality.addEventListener('change', readOptions);
+ctx.on('settingsChanged', syncPage); syncPage();
+function disposeGun(m) { m.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); m.userData.glowMat.dispose(); } // its other materials are shared by every gun
+function clearHands() {
+  for (const h of hands) {
+    h.models.forEach((m) => { m.removeFromParent(); disposeGun(m); }); h.models.clear();
+    disposeTree(h.root); disposeTree(h.dot); disposeTree(h.laser);
+    h.root.removeFromParent(); h.dot.removeFromParent(); h.laser.removeFromParent(); if (!h.ctrl) h.aim.removeFromParent();
+  }
+  hands.length = 0;
+}
+function pauseGame() { if ((G.state === 'wave' || G.state === 'intermission') && !G.paused) { G.paused = true; menu.show('pause'); } }
 async function enter(mode) {
   readOptions(); sfx.resume();
   try {
-    const session = await startXR(renderer, mode, { optional: ['plane-detection', 'mesh-detection', 'anchors'], depth: opt.depth && mode === 'immersive-ar' });
+    prepareSession(); // render scale can only change before the session exists
+    const session = await startXR(renderer, mode, { optional: ['plane-detection', 'mesh-detection', 'anchors'], depth: opt.depth && mode === 'immersive-ar', foveation: ctx.quality.foveation });
+    attachSession(session);
     G.desktop = false; clearHands(); controllers.hands.forEach((c) => hands.push(makeHand(c.ray, c)));
     const ar = mode === 'immersive-ar'; scene.background = ar ? null : PREVIEW_BG; previewEnv.visible = !ar;
     overlay.style.display = 'none'; G.state = 'scan'; menu.hide(); scan = { t: 0, asked: false, wait: false, session };
     G.inv = [{ wi: WI.pistol, tier: 0, ammo: 12, reserve: Infinity }, { wi: WI.machete, tier: 0, ammo: 0, reserve: 0 }]; hands.forEach((h, i) => equip(h, i ? 0 : 1));
     say('SCANNING', 'Looking for your walls, doors and windows…', 0);
-    session.addEventListener('end', () => { scan = null; G.state = 'menu'; menu.hide(); overlay.style.display = ''; banner.mesh.visible = false; scene.background = PREVIEW_BG; previewEnv.visible = true; });
+    session.addEventListener('end', () => { scan = null; clearField(); G.paused = false; G.state = 'menu'; menu.hide(); hands.forEach((h) => { h.dot.visible = false; }); overlay.style.display = ''; scene.background = PREVIEW_BG; previewEnv.visible = true; ctx.emit('sessionEnd'); });
+    session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible') pauseGame(); }); // headset taken off or system menu opened
+    ctx.emit('sessionStart', mode);
   } catch (err) { statusEl.textContent = 'Could not start: ' + err.message; }
 }
 function startDesktop() {
@@ -946,6 +1029,7 @@ function startDesktop() {
   scene.background = PREVIEW_BG; previewEnv.visible = true; overlay.style.display = 'none';
   camera.position.set(0, 1.6, 0); camera.updateMatrixWorld(); headPos.set(0, 1.6, 0); headDir.set(0, 0, -1);
   applyScan([]); G.inv = [{ wi: WI.pistol, tier: 0, ammo: 12, reserve: Infinity }]; equip(hands[0], 0);
+  ctx.emit('sessionStart', 'desktop');
   if (opt.bot) newGame(); else { G.state = 'menu'; menu.show('main'); renderer.domElement.requestPointerLock?.(); }
   if (!document.getElementById('xhair')) { const x = document.createElement('div'); x.id = 'xhair'; x.style.cssText = 'position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff;outline:2px solid rgba(0,0,0,.5);z-index:1;pointer-events:none'; document.body.appendChild(x); }
 }
@@ -968,4 +1052,4 @@ window.addEventListener('keyup', (e) => { if (e.code === 'KeyF') keys.KeyF = fal
 const wt = document.getElementById('weapons');
 if (wt) wt.innerHTML = '<tr><th>Weapon</th><th>Where</th><th>What it does</th></tr>' + WEAPONS.map((w) => `<tr><td>${w.name}</td><td>${w.price ? 'Wall ' + w.price + (w.crate ? ' · Crate' : '') : w.crate ? 'Crate only' : 'Start'}</td><td>${w.note}</td></tr>`).join('');
 if (opt.bot) startDesktop();
-window.__z = { spawnZombie, horde, buildGun, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, applyScan, scene, camera, renderer, room, get alive() { return aliveCount; } }; // test hook
+window.__z = { spawnZombie, horde, buildGun, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return aliveCount; } }; // test hook

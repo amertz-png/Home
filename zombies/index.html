@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach Night</title>
-<link rel="stylesheet" href="../lib/page.css?v=2">
-<script type="importmap">{ "imports": { "three": "../lib/three.module.js" } }</script>
+<link rel="stylesheet" href="../lib/page.css?v=3">
+<script type="importmap">{ "imports": { "three": "../lib/three.module.js", "three/addons/": "../lib/three-addons/" } }</script>
 </head>
 <body>
 <div id="overlay" class="overlay">
@@ -15,7 +15,8 @@
     <p class="lead">Mixed-reality zombie survival in your own room. The dead come through your real doors and windows; every kill earns points to spend on the guns, perks and upgrades hanging on your walls.</p>
     <div class="opts">
       <label>Difficulty<select id="opt-diff"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="insane">Insane</option></select></label>
-      <label>Aim dot<select id="opt-dot"><option value="on" selected>On</option><option value="off">Off</option></select></label>
+      <label>Aim dot<select id="opt-dot"><option value="on">On</option><option value="off" selected>Off</option></select></label>
+      <label>Quality<select id="opt-quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
       <label>Hide zombies behind furniture (experimental)<select id="opt-depth"><option value="off" selected>Off</option><option value="on">On</option></select></label>
     </div>
     <div class="row">
@@ -45,6 +46,6 @@
     <div class="tablewrap"><table class="w" id="weapons"></table></div>
   </div>
 </div>
-<script type="module" src="./main.js?v=2"></script>
+<script type="module" src="./main.js?v=3"></script>
 </body>
 </html>

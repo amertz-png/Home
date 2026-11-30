@@ -87,37 +87,74 @@ export function fallbackRoom(cx, cz, half = 2.6) {
   return [[0, -1], [0, 1], [1, 0], [-1, 0]].map(([x, z]) => ({ cx: cx + x * half, cz: cz + z * half, nx: -x, nz: -z, w: half * 2, h: 2.7 }));
 }
 
+// Small deterministic generator (mulberry32) so the same room always produces the same stand-in layout.
+export function seededRandom(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+// Seed from the wall sizes only (not their position), so re-centring the headset does not reshuffle the room.
+function wallSeed(walls) { let h = 2166136261; for (const w of walls) { h = Math.imul(h ^ Math.round(w.w * 100), 16777619); h = Math.imul(h ^ Math.round(w.h * 100), 16777619); } return h >>> 0; }
+
 // Used only when the scan has no doors or windows: board up believable ones on the widest walls.
-export function virtualOpenings(walls, rnd = Math.random) {
-  const order = walls.map((w, i) => i).filter((i) => walls[i].w >= 1.7).sort((a, b) => walls[b].w - walls[a].w).slice(0, 4);
+// Deterministic for a given set of walls unless a random source is passed in.
+export function virtualOpenings(walls, rnd = seededRandom(wallSeed(walls))) {
+  const order = walls.map((w, i) => i).filter((i) => walls[i].w >= 1.7).sort((a, b) => walls[b].w - walls[a].w || a - b).slice(0, 4);
   return order.map((wi, k) => {
     const door = k % 2 === 0, w = door ? 0.95 : 1.15, span = walls[wi].w / 2 - w / 2 - 0.35;
     return { wall: wi, u: (rnd() * 2 - 1) * Math.max(0, span) * 0.7, y0: door ? 0 : 0.95, w, h: door ? 2.05 : 1.05, kind: door ? 'door' : 'window', real: false };
   });
 }
 
-// Evenly spaced wall-mount positions that keep clear of openings and corners.
-export function layoutSlots(walls, openings, spacing = 0.85, margin = 0.3) {
-  const perWall = walls.map((w, wi) => {
-    let free = [[-w.w / 2 + 0.35, w.w / 2 - 0.35]];
+// Wall-mount positions for the stations. Deterministic for a given room: the same walls and openings always give the
+// same slots in the same order, whatever order the scan listed the walls in.
+//
+// Each slot is {wall, row, u, y, x, z, nx, nz}: wall index, row (0 = main), lateral offset, panel-centre height,
+// world position on the wall and the wall normal. Slots keep clear of corners and of every opening (in all rows).
+// The first row sits at 1.32 m with 0.85 m between panels. When that gives fewer than `want` slots the layout adds
+// a row above, tightens the spacing, adds a row below and finally shaves the clearances, stopping at the first
+// arrangement that fits (a 3 x 3 m room ends up with two or three tight rows). Slots are ordered row by row, and
+// within a row round-robin across the walls (widest wall first), so the first entries of WALL_ORDER get the best
+// spots, spread around the room.
+export const SLOT_ROWS = [1.32, 1.80, 0.84];   // panel-centre heights: main row, row above, row below
+export const SLOT_HALF_H = 0.26;               // half a panel plus clearance, for the wall-height check
+const SLOT_PLANS = [[0.85, 1, 0], [0.85, 2, 0], [0.75, 2, 0], [0.85, 3, 0], [0.75, 3, 0], [0.66, 3, 0], [0.66, 3, 1]]; // [spacing, rows, tight], tried in order
+export function layoutSlots(walls, openings, want = 19, margin = 0.3) {
+  // free stretches of each wall for panel centres; "tight" shaves the clearances down to the panel edge
+  const freeOf = (tight) => walls.map((w, wi) => {
+    const corner = tight ? 0.32 : 0.35, gap = (tight ? Math.min(margin, 0.17) : margin) + 0.3;
+    let f = [[-w.w / 2 + corner, w.w / 2 - corner]];
     for (const o of openings) {
       if (o.wall !== wi) continue;
-      const a = o.u - o.w / 2 - margin - 0.3, b = o.u + o.w / 2 + margin + 0.3, next = [];
-      for (const [s, e] of free) { if (b <= s || a >= e) next.push([s, e]); else { if (a > s) next.push([s, a]); if (b < e) next.push([b, e]); } }
-      free = next;
+      const a = o.u - o.w / 2 - gap, b = o.u + o.w / 2 + gap, next = [];
+      for (const [s, e] of f) { if (b <= s || a >= e) next.push([s, e]); else { if (a > s) next.push([s, a]); if (b < e) next.push([b, e]); } }
+      f = next;
     }
-    const out = [];
-    for (const [s, e] of free) {
-      const L = e - s; if (L < 0) continue;
-      const n = Math.max(1, Math.floor(L / spacing) + 1), step = n > 1 ? L / (n - 1) : 0;
-      for (let i = 0; i < n; i++) { const u = n > 1 ? s + i * step : (s + e) / 2; out.push({ wall: wi, u, x: w.cx + w.nz * u, z: w.cz - w.nx * u, nx: w.nx, nz: w.nz }); }
-    }
-    return out;
+    return f;
   });
-  // round-robin across walls so the important items end up spread around the room
-  const slots = []; let more = true;
-  for (let i = 0; more; i++) { more = false; for (const list of perWall) { if (i < list.length) { slots.push(list[(i % 2 ? list.length - 1 - (i >> 1) : i >> 1)]); more = true; } } }
-  return slots;
+  // widest wall first; ties broken by the wall's own geometry so the order of the scan does not matter
+  const order = walls.map((w, i) => i).sort((a, b) => walls[b].w - walls[a].w || walls[a].cx - walls[b].cx || walls[a].cz - walls[b].cz || a - b);
+  const build = (spacing, rows, tight) => {
+    const slots = [], free = freeOf(tight);
+    for (let row = 0; row < rows; row++) {
+      const y = SLOT_ROWS[row], perWall = order.map((wi) => {
+        const w = walls[wi], out = [];
+        if (row > 0 && (w.h || 2.4) < y + SLOT_HALF_H) return out; // wall too low for a row above
+        for (const [s, e] of free[wi]) {
+          const L = e - s; if (L < 0) continue;
+          const n = Math.max(1, Math.floor(L / spacing + 1e-6) + 1), step = n > 1 ? L / (n - 1) : 0;
+          for (let i = 0; i < n; i++) { const u = n > 1 ? s + i * step : (s + e) / 2; out.push({ wall: wi, row, u, y, x: w.cx + w.nz * u, z: w.cz - w.nx * u, nx: w.nx, nz: w.nz }); }
+        }
+        return out;
+      });
+      // round-robin across walls, alternating ends, so neighbours in WALL_ORDER end up apart
+      let more = true;
+      for (let i = 0; more; i++) { more = false; for (const list of perWall) { if (i < list.length) { slots.push(list[(i % 2 ? list.length - 1 - (i >> 1) : i >> 1)]); more = true; } } }
+    }
+    return slots;
+  };
+  let best = [];
+  for (const [spacing, rows, tight] of SLOT_PLANS) { const s = build(spacing, rows, tight); if (s.length > best.length) best = s; if (s.length >= want) return s; }
+  return best;
 }
 
 // Depth-only wall panels around the openings: [{x0, x1, y0, y1}] in wall-local coordinates.

@@ -1,10 +1,11 @@
 // Drives Breach Night through a real WebXR session using Meta's IWER emulator (Quest 3 profile),
 // with a synthetic room scan: four walls, one door, one window, a couch and a floor.
+// usage: node test/xr.emulated.mjs <dir>      <dir> holds node_modules/iwer (or set IWER=path) and receives the screenshots.
 import { createRequire } from 'node:module'; import fs from 'node:fs'; import assert from 'node:assert/strict';
 const { chromium } = createRequire(process.env.NODE_GLOBAL || '/opt/node22/lib/node_modules/')('playwright');
-const iwer = fs.readFileSync((process.env.IWER || process.argv[2] + '/node_modules/iwer') + '/build/iwer.min.js', 'utf8'), url = process.env.URL || 'http://localhost:8766';
+const S = process.argv[2] || '.', iwer = fs.readFileSync((process.env.IWER || S + '/node_modules/iwer') + '/build/iwer.min.js', 'utf8'), url = process.env.URL || 'http://localhost:8767';
 const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
-const pg = await b.newPage({ viewport: { width: 1280, height: 720 } });
+const pg = await b.newPage({ viewport: { width: 480, height: 270 } }); // SwiftShader is a CPU rasteriser: keep it small so game time keeps up
 const errs = []; pg.on('pageerror', (e) => errs.push(String(e.stack || e))); pg.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
 await pg.addInitScript(iwer + `;(() => {
   const d = new IWER.XRDevice(IWER.metaQuest3); d.installRuntime({ forceInstall: true }); window.__xr = d; d.position.set(0.3, 1.6, 0.2);
@@ -25,16 +26,40 @@ await pg.addInitScript(iwer + `;(() => {
   const base = { trackedPlanes: new Set(planes), trackedMeshes: new Set(), environmentCanvas: document.createElement('canvas') };
   d[IWER.P_DEVICE].sem = new Proxy(base, { get: (t, k) => (k in t ? t[k] : () => undefined) }); // the emulator only needs the planes; stub the rest
 })();`);
-await pg.goto(url + '/zombies/'); await pg.waitForTimeout(1200);
+await pg.goto(url + '/zombies/');
 const ev = (f, a) => pg.evaluate(f, a);
-await pg.click('#enter-ar'); await pg.waitForTimeout(3500);
-const scan = await ev(() => { const z = window.__z; return { state: z.G.state, info: z.R.info, real: z.R.real, found: z.R.found, walls: z.R.walls.length, openings: z.R.openings.map((o) => ({ kind: o.kind, x: +o.pos.x.toFixed(2), z: +o.pos.z.toFixed(2), w: +o.w.toFixed(2), h: +o.h.toFixed(2), y0: +o.y0.toFixed(2), n: [+o.n.x.toFixed(1), +o.n.z.toFixed(1)], planks: o.planks.length })), stations: z.R.stations.length, menu: z.menu.visible && z.menu.page }; });
+const until = (f, a, timeout = 30000) => pg.waitForFunction(f, a, { timeout, polling: 50 });
+// Waits on the game, never on the wall clock: n rendered frames, or s seconds of game time.
+const frames = (n) => ev((n) => new Promise((res) => { const r = window.__z.renderer, f0 = r.info.render.frame; const id = setInterval(() => { if (r.info.render.frame - f0 >= n) { clearInterval(id); res(); } }, 10); }), n);
+const gameWait = (sec) => ev((sec) => new Promise((res) => { const z = window.__z, t0 = z.ctx.time.game, w0 = performance.now(); const id = setInterval(() => { if (z.ctx.time.game - t0 >= sec || performance.now() - w0 > sec * 8000) { clearInterval(id); res(); } }, 30); }), sec);
+const button = async (name, v) => { await ev(([name, v]) => window.__xr.controllers.right.updateButtonValue(name, v), [name, v]); await frames(3); };
+await until(() => window.__z && !document.getElementById('enter-ar').disabled);
+await ev(() => { const z = window.__z; window.__ev = []; for (const n of ['sessionStart', 'sessionEnd', 'roomBuilt', 'roundStart', 'shot', 'playerHurt', 'qualityChanged']) z.ctx.on(n, (a) => window.__ev.push(n + (typeof a === 'string' || typeof a === 'number' ? ':' + a : ''))); });
+await pg.click('#enter-ar'); await until(() => window.__z.G.state === 'menu' && window.__z.menu.visible);
+const scan = await ev(() => { const z = window.__z, s = z.renderer.xr.getSession(); return { state: z.G.state, info: z.R.info, real: z.R.real, found: z.R.found, walls: z.R.walls.length, openings: z.R.openings.map((o) => ({ kind: o.kind, x: +o.pos.x.toFixed(2), z: +o.pos.z.toFixed(2), w: +o.w.toFixed(2), h: +o.h.toFixed(2), y0: +o.y0.toFixed(2), n: [+o.n.x.toFixed(1), +o.n.z.toFixed(1)], planks: o.planks.length })), stations: z.R.stations.length, menu: z.menu.visible && z.menu.page, tier: z.ctx.quality.name, rate: s.frameRate, budget: +z.perf.budget.toFixed(2), ev: window.__ev.slice() }; });
 console.log('scan:', JSON.stringify(scan));
 assert.equal(scan.state, 'menu'); assert.equal(scan.menu, 'main'); assert.ok(scan.real, 'uses the real door and window'); assert.equal(scan.walls, 4); assert.equal(scan.openings.length, 2);
+assert.equal(scan.stations, 19, 'every wall station fits the 4 x 5 m room'); assert.ok(scan.ev.includes('sessionStart:immersive-ar') && scan.ev.includes('roomBuilt'), 'session and room events fire');
+assert.equal(scan.rate, 72, 'the session is asked for 72 Hz'); assert.ok(Math.abs(scan.budget - 1000 / 72) < 0.01);
 const door = scan.openings.find((o) => o.kind === 'door'), win = scan.openings.find((o) => o.kind === 'window');
 assert.ok(Math.abs(door.x - 1) < 0.05 && Math.abs(door.z + 2.5) < 0.05 && door.n[1] === 1, 'door sits on the real door, facing in');
 assert.ok(Math.abs(win.x + 2) < 0.05 && Math.abs(win.z - 0.8) < 0.05 && win.n[0] === 1 && Math.abs(win.y0 - 1) < 0.03, 'window sits on the real window');
-await pg.screenshot({ path: process.argv[2] + '/xr-menu.png' });
+await pg.screenshot({ path: S + '/xr-menu.png' });
+// --- wallHit: openings, solid wall, floor, ceiling, and a scan that lists the door wall twice
+const rays = await ev(() => {
+  const z = window.__z, T = z.THREE, R = z.R, o = new T.Vector3(0.2, 1.4, 0), fn = z.ctx.fn.wallHit;
+  const ray = (x, y, zz) => { const d = new T.Vector3(x, y, zz).sub(o).normalize(), t = fn(o, d); return t === Infinity ? 'out' : `${R.hit.surface}@${t.toFixed(2)}|${R.hit.p.y.toFixed(2)}`; };
+  const all = () => ({ door: ray(1, 1.0, -2.5), window: ray(-2, 1.5, 0.8), wall: ray(-1, 1.4, -2.5), side: ray(2, 1.4, -1), floor: ray(0.9, 0, -0.5), ceiling: ray(0.2, 9, -0.4), sill: ray(-2, 0.5, 0.8), short: fn(o, new T.Vector3(0, 0, -1), 1) });
+  const r = { ceil: R.ceil, plain: all() }, dw = R.openings.find((q) => q.kind === 'door').wall;
+  const dup = { c: dw.c.clone().addScaledVector(dw.n, -0.03), n: dw.n, right: dw.right, w: dw.w, h: dw.h, open: [] };
+  R.walls.push(dup); r.dupLast = all(); R.walls.pop(); R.walls.unshift(dup); r.dupFirst = all(); R.walls.shift(); R.walls.reverse(); r.reversed = all(); R.walls.reverse();
+  return r;
+});
+console.log('rays:', JSON.stringify(rays.plain));
+assert.equal(rays.plain.door, 'out', 'a ray through the doorway leaves the room'); assert.equal(rays.plain.window, 'out'); assert.equal(rays.plain.short, Infinity, 'nothing within 1 m');
+assert.ok(rays.plain.wall.startsWith('wall@2.7') && rays.plain.side.startsWith('wall@2.0'), 'solid wall distances'); assert.ok(rays.plain.sill.startsWith('wall@'), 'below the window is solid');
+assert.ok(rays.plain.floor.startsWith('floor@') && rays.plain.floor.endsWith('|0.00'), 'bullets can mark the floor'); assert.ok(rays.plain.ceiling.startsWith('ceiling@') && rays.plain.ceiling.endsWith('|' + rays.ceil.toFixed(2)), 'and the ceiling');
+assert.deepEqual(rays.dupLast, rays.plain, 'a duplicated wall plane behind the door changes nothing'); assert.deepEqual(rays.dupFirst, rays.plain, 'whatever its place in the list'); assert.deepEqual(rays.reversed, rays.plain, 'wall order does not matter');
 // point the right controller at a menu button and pull the trigger
 // The emulator's target-ray pose is offset from the pose we command, so aim in two steps: command, measure, correct.
 const press = async (px, py) => {
@@ -44,27 +69,64 @@ const press = async (px, py) => {
     const from = corr ? h.aim.getWorldPosition(new T.Vector3()) : eye, want = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(from, target, new T.Vector3(0, 1, 0)));
     if (corr) { const cmd = new T.Quaternion(c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w), act = h.aim.getWorldQuaternion(new T.Quaternion()), off = cmd.clone().invert().multiply(act); want.multiply(off.invert()); }
     c.quaternion.set(want.x, want.y, want.z, want.w); }, [px, py, corr]);
-  await aimAt(false); await pg.waitForTimeout(250); await aimAt(true); await pg.waitForTimeout(250); await aimAt(true); await pg.waitForTimeout(300);
-  await ev(() => window.__xr.controllers.right.updateButtonValue('trigger', 1)); await pg.waitForTimeout(200); await ev(() => window.__xr.controllers.right.updateButtonValue('trigger', 0)); await pg.waitForTimeout(250); };
+  await aimAt(false); await frames(4); await aimAt(true); await frames(4); await aimAt(true); await frames(4);
+  await button('trigger', 1); await button('trigger', 0); };
 await press(650, 430); const tut = await ev(() => window.__z.menu.page); assert.equal(tut, 'controls', 'tutorial opens from the menu');
-await pg.screenshot({ path: process.argv[2] + '/xr-tutorial.png' });
+await pg.screenshot({ path: S + '/xr-tutorial.png' });
 await press(190, 797); assert.equal(await ev(() => window.__z.menu.page), 'main');
-await press(650, 337); const started = await ev(() => { const z = window.__z; return { state: z.G.state, menu: z.menu.visible, hands: z.hands.map((h) => h.ctrl.handedness + ':' + z.WEAPONS[z.G.inv[h.slot].wi].id) }; });
-console.log('started:', JSON.stringify(started)); assert.equal(started.state, 'intermission'); assert.ok(started.hands.includes('right:pistol') && started.hands.includes('left:machete'));
+await press(650, 337); const started = await ev(() => { const z = window.__z; return { state: z.G.state, menu: z.menu.visible, hands: z.hands.map((h) => h.ctrl.handedness + ':' + z.WEAPONS[z.G.inv[h.slot].wi].id), ev: window.__ev.slice() }; });
+console.log('started:', JSON.stringify(started)); assert.equal(started.state, 'intermission'); assert.ok(started.hands.includes('right:pistol') && started.hands.includes('left:machete')); assert.ok(started.ev.includes('roundStart:1'));
+await ev(() => { const z = window.__z; z.G.timer = 1e6; z.G.hp = z.G.maxHp = 1e7; }); // hold the first wave back while the handling checks run
 // fire three rounds, then reload on A
-const rh = () => ev(() => { const z = window.__z, h = z.hands.find((x) => x.ctrl.handedness === 'right'); return { ammo: z.G.inv[h.slot].ammo, reloading: h.reloadT > 0, weapon: z.WEAPONS[z.G.inv[h.slot].wi].id }; });
-for (let i = 0; i < 3; i++) { await ev(() => window.__xr.controllers.right.updateButtonValue('trigger', 1)); await pg.waitForTimeout(180); await ev(() => window.__xr.controllers.right.updateButtonValue('trigger', 0)); await pg.waitForTimeout(180); }
-const fired = await rh(); assert.equal(fired.ammo, 9, 'three shots fired');
-await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 1)); await pg.waitForTimeout(250); const rel = await rh(); await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 0));
-assert.ok(rel.reloading, 'A starts a reload'); await pg.screenshot({ path: process.argv[2] + '/xr-reload.png' }); await pg.waitForTimeout(1400); assert.equal((await rh()).ammo, 12, 'reload refills the magazine');
-await ev(() => window.__xr.controllers.right.updateButtonValue('b-button', 1)); await pg.waitForTimeout(200); await ev(() => window.__xr.controllers.right.updateButtonValue('b-button', 0)); assert.equal((await rh()).weapon, 'machete', 'B swaps weapons');
-await ev(() => window.__xr.controllers.right.updateButtonValue('thumbstick', 1)); await pg.waitForTimeout(250); await ev(() => window.__xr.controllers.right.updateButtonValue('thumbstick', 0));
+const rh = () => ev(() => { const z = window.__z, h = z.hands.find((x) => x.ctrl.handedness === 'right'); return { ammo: z.G.inv[h.slot].ammo, reloading: h.reloadT > 0, weapon: z.WEAPONS[z.G.inv[h.slot].wi].id, game: z.ctx.time.game }; });
+for (let i = 0; i < 3; i++) { await button('trigger', 1); await button('trigger', 0); await gameWait(0.2); }
+const fired = await rh(); assert.equal(fired.ammo, 9, 'three shots fired'); assert.equal(await ev(() => window.__ev.filter((e) => e === 'shot').length), 3, 'one shot event per round');
+await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 1)); await until(() => window.__z.hands.some((h) => h.reloadT > 0)); await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 0));
+await pg.screenshot({ path: S + '/xr-reload.png' }); await until(() => { const z = window.__z, h = z.hands.find((x) => x.ctrl.handedness === 'right'); return h.reloadT <= 0 && z.G.inv[h.slot].ammo === 12; }); // reload refills the magazine (1.1 s of game time)
+await button('b-button', 1); await button('b-button', 0); assert.equal((await rh()).weapon, 'machete', 'B swaps weapons');
+await button('thumbstick', 1); await button('thumbstick', 0);
 assert.deepEqual(await ev(() => [window.__z.G.paused, window.__z.menu.page]), [true, 'pause'], 'stick click pauses');
-await ev(() => window.__xr.controllers.right.updateButtonValue('thumbstick', 1)); await pg.waitForTimeout(250); await ev(() => window.__xr.controllers.right.updateButtonValue('thumbstick', 0));
+const g0 = (await rh()).game; await frames(6); assert.equal((await rh()).game, g0, 'game time stands still while paused');
+await button('thumbstick', 1); await button('thumbstick', 0); assert.equal(await ev(() => window.__z.G.paused), false, 'stick click resumes');
+// --- buying a blade with the gun hand: the hands never end up on the same item
+const blade = await ev(() => { const z = window.__z, G = z.G, name = (h) => z.WEAPONS[G.inv[h.slot].wi].id, right = z.hands.find((h) => h.ctrl.handedness === 'right'), left = z.hands.find((h) => h !== right), r = {};
+  z.equip(right, 0); z.equip(left, 1); r.before = [name(right), name(left)]; z.giveWeapon(z.WI.katana, right); r.after = [name(right), name(left)]; r.slots = [right.slot, left.slot]; r.inv = G.inv.map((i) => z.WEAPONS[i.wi].id);
+  z.giveWeapon(z.WI.pistol, right); r.refill = [name(right), name(left)]; z.giveWeapon(z.WI.smg, left); r.gun = [name(right), name(left)]; return r; });
+console.log('blade:', JSON.stringify(blade));
+assert.deepEqual(blade.before, ['pistol', 'machete']); assert.deepEqual(blade.after, ['katana', 'pistol'], 'the buying hand gets the blade, the other hand takes over its gun'); assert.notEqual(blade.slots[0], blade.slots[1]);
+assert.deepEqual(blade.inv, ['pistol', 'katana']); assert.deepEqual(blade.refill, ['katana', 'pistol'], 'a refill for the other hand leaves both hands alone'); assert.deepEqual(blade.gun, ['katana', 'smg']);
+// --- fire rate: rounds per minute of game time match the data, whatever the frame rate
+for (const id of ['smg', 'lmg']) {
+  await ev((id) => { const z = window.__z, right = z.hands.find((h) => h.ctrl.handedness === 'right'), left = z.hands.find((h) => h !== right);
+    z.G.inv = [{ wi: z.WI.pistol, tier: 0, ammo: 12, reserve: Infinity }, { wi: z.WI[id], tier: 0, ammo: 1e6, reserve: 0 }]; z.equip(left, 0); z.equip(right, 1); window.__shots = 0; window.__c = z.ctx.on('shot', () => { window.__shots++; }); }, id);
+  await ev(() => window.__xr.controllers.right.updateButtonValue('trigger', 1)); await until(() => window.__shots > 3);
+  const a = await ev(() => ({ n: window.__shots, g: window.__z.ctx.time.game, f: window.__z.renderer.info.render.frame })); await gameWait(5);
+  const c = await ev(() => { const z = window.__z; z.ctx.off('shot', window.__c); return { n: window.__shots, g: z.ctx.time.game, f: z.renderer.info.render.frame }; }); await button('trigger', 0);
+  const rpm = (c.n - a.n) / (c.g - a.g) * 60, nominal = { smg: 850, lmg: 1400 }[id];
+  console.log(`${id}: ${rpm.toFixed(0)} rpm of ${nominal} (${c.n - a.n} rounds in ${(c.g - a.g).toFixed(2)} game seconds, ${((c.g - a.g) / (c.f - a.f) * 1000).toFixed(0)} ms frames)`);
+  assert.ok(Math.abs(rpm / nominal - 1) < 0.05, `${id} fires at its rpm: ${rpm.toFixed(0)}`);
+}
+// --- taking the headset off (session no longer visible) pauses the game
+const vis = await ev(async () => { const z = window.__z, d = window.__xr; if (typeof d.updateVisibilityState !== 'function') return null;
+  d.updateVisibilityState('visible-blurred'); await new Promise((res) => setTimeout(res, 300)); const r = [z.G.paused, z.menu.page]; d.updateVisibilityState('visible'); await new Promise((res) => setTimeout(res, 200)); z.G.paused = false; z.menu.hide(); return r; });
+if (vis) assert.deepEqual(vis, [true, 'pause'], 'losing visibility pauses'); else console.log('visibility change: not supported by this emulator build, skipped');
 // let a round run: zombies must only ever appear at the door or the window, and stay outside until the boards go
-await ev(() => { window.__seen = new Set(); window.__bad = 0; const z = window.__z; setInterval(() => { for (const q of z.zombies) { if (q.state === 'dead') continue; window.__seen.add(q.op.kind); if ((q.state === 'approach' || q.state === 'bash') && (q.pos.x > -2 && q.pos.x < 2 && q.pos.z > -2.5 && q.pos.z < 2.5)) window.__bad++; } }, 100); });
-await pg.waitForTimeout(26000);
-const run = await ev(() => { const z = window.__z; return { state: z.G.state, round: z.G.round, alive: z.alive, seen: [...window.__seen], bad: window.__bad, hp: Math.round(z.G.hp), states: z.zombies.filter((q) => q.state !== 'dead').map((q) => q.state[0] + ':' + q.op.kind[0]).join(' ') }; });
-await pg.screenshot({ path: process.argv[2] + '/xr-run.png' });
+await ev(() => { window.__seen = new Set(); window.__bad = 0; const z = window.__z; z.G.timer = 0.5; setInterval(() => { for (const q of z.zombies) { if (q.state === 'dead') continue; window.__seen.add(q.op.kind); if ((q.state === 'approach' || q.state === 'bash') && (q.pos.x > -2 && q.pos.x < 2 && q.pos.z > -2.5 && q.pos.z < 2.5)) window.__bad++; } }, 100); });
+await gameWait(18);
+const run = await ev(() => { const z = window.__z; return { state: z.G.state, round: z.G.round, alive: z.alive, seen: [...window.__seen], bad: window.__bad, hp: Math.round(z.G.hp), tier: z.ctx.quality.name, stepped: z.perf.stepped, perf: (() => { const p = z.perf.refresh(); return { mean: +p.mean.toFixed(1), p95: +p.p95.toFixed(1), worst: +p.worst.toFixed(1), calls: p.calls, tris: p.tris, budget: +p.budget.toFixed(1) }; })(), states: z.zombies.filter((q) => q.state !== 'dead').map((q) => q.state[0] + ':' + q.op.kind[0]).join(' ') }; });
+await pg.screenshot({ path: S + '/xr-run.png' });
 console.log('run:', JSON.stringify(run)); assert.equal(run.bad, 0, 'nobody inside the room before breaking through'); assert.ok(run.seen.length >= 1);
+// the software rasteriser cannot hold 72 Hz, so on 'auto' the governor must have stepped the quality down
+assert.ok(run.perf.mean > run.perf.budget * 1.15 ? run.stepped >= 1 && run.tier !== 'high' : run.stepped === 0, `governor follows the frame time: ${run.tier}, ${run.stepped} steps`);
+assert.ok(run.perf.worst >= run.perf.p95 && run.perf.p95 >= run.perf.mean * 0.5 && run.perf.calls > 20 && run.perf.tris > 1000, 'the monitor reports frame times, draw calls and triangles');
+// --- ending the session clears the field and the pause
+await ev(() => { const z = window.__z; z.G.paused = true; return z.renderer.xr.getSession().end(); }); await until(() => window.__z.G.state === 'menu' && !window.__z.renderer.xr.isPresenting);
+const ended = await ev(() => { const z = window.__z; return { paused: z.G.paused, alive: z.alive, live: z.zombies.filter((q) => q.state !== 'dead').length, menu: z.menu.visible, overlay: document.getElementById('overlay').style.display, ev: window.__ev.filter((e) => e.startsWith('session')) }; });
+console.log('ended:', JSON.stringify(ended)); assert.deepEqual(ended, { paused: false, alive: 0, live: 0, menu: false, overlay: '', ev: ['sessionStart:immersive-ar', 'sessionEnd'] });
+// --- coming back in rebuilds the hands and the room without leaking GPU resources (compare two idle re-entries)
+const reenter = async () => { await pg.click('#enter-ar'); await until(() => window.__z.G.state === 'menu' && window.__z.menu.visible); await frames(5);
+  const m = await ev(() => { const z = window.__z; return { g: z.renderer.info.memory.geometries, t: z.renderer.info.memory.textures, hands: z.hands.length, st: z.R.stations.length }; });
+  await ev(() => window.__z.renderer.xr.getSession().end()); await until(() => !window.__z.renderer.xr.isPresenting && window.__z.G.state === 'menu'); return m; };
+const again = [await reenter(), await reenter()];
+console.log('re-entry:', JSON.stringify(again)); assert.deepEqual(again[1], again[0], 'a second visit allocates nothing new'); assert.equal(again[0].hands, 2); assert.equal(again[0].st, 19);
 console.log('errors:', errs.slice(0, 6)); assert.equal(errs.length, 0); await b.close(); console.log('XR emulated run OK');
