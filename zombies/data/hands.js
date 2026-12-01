@@ -154,8 +154,8 @@ export const PUSH = {
   iterations: 4,                 // projection passes over the planes (corners need 2)
   // held guns / blades (weapon/rig.js): the gun never slides more than maxShift off the controller. Past that, it pitches
   // about the grip (muzzle up = high ready, or down = low ready, whichever needs less) in pitchStep increments up to
-  // pitchMax; the pitch is immediate and relaxes at relax. refDepth: a plane counts while the grip is less than this
-  // behind it (scan error), whatever depth the barrel reaches.
+  // pitchMax; the pitch is immediate and relaxes at relax. Every sample counts whatever its depth, unless the grip is more
+  // than refDepth behind the plane and off its rectangle (reaching through an opening).
   maxShift: 0.11, pitchStep: 0.12, pitchMax: 1.4, refDepth: 0.12,
 };
 

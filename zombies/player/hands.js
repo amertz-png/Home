@@ -38,9 +38,10 @@
 //               every plane whose rectangle it is over (points more than PUSH.depth behind a plane are on its far side and
 //               ignored). Pushing is immediate (never a frame behind a wall); releasing eases back at PUSH.relax using
 //               the dt of the last update(). Offset the gun (and its attached hands) by out.
-//       ref     optional Vector3 (the holding hand / grip): when given, a plane is used only while ref is on its near
-//               side (less than PUSH.refDepth behind it) and then EVERY point over its rectangle counts, however deep:
-//               a long barrel never "pops" through a wall once its muzzle passes PUSH.depth (the per-point rule).
+//       ref     optional Vector3 (the holding hand / grip): when given, EVERY point over a plane's rectangle counts,
+//               however deep (a long barrel never "pops" through a wall once its muzzle passes PUSH.depth, the
+//               per-point rule), unless ref itself is more than PUSH.refDepth behind the plane and off its rectangle
+//               (the hand reaching through an opening next to it).
 //   hands.pushSolve(points, planes, out, count, ref) -> out   the correction needed now (no easing, no state)
 //   hands.holdPose(side, poseName, src, outPos, outQuat) -> bool   world pose of an anchor held in that pose with the hand left
 //                                    exactly at its controller (src as in update): place a blade or a carried magazine there
@@ -762,10 +763,12 @@ function solvePush(points, count, planes, c, ref = null) {
     let moved = false;
     for (let j = 0; j < planes.length; j++) {
       const pl = planes[j], n = pl.normal, ctr = pl.centre;
-      if (ref && _pr.subVectors(ref, ctr).dot(n) < -PUSH.refDepth) continue; // the hand is on its far side (reaching through)
       if (pl.axis) _pa.copy(pl.axis); else if (Math.abs(n.y) > 0.9) _pa.set(1, 0, 0); else _pa.crossVectors(_pu, n);
       _pa.addScaledVector(n, -_pa.dot(n)).normalize(); _pb.crossVectors(n, _pa);
       const hw = pl.halfW + E, hh = pl.halfH + E, cn = c.dot(n);
+      if (ref) { // the hand reaching past this plane's edge (through an opening) is not stopped by it
+        _pr.subVectors(ref, ctr); if (_pr.dot(n) < -PUSH.refDepth && (Math.abs(_pr.dot(_pa)) > pl.halfW || Math.abs(_pr.dot(_pb)) > pl.halfH)) continue;
+      }
       let minD = Infinity;
       for (let i = 0; i < count; i++) {
         const p = points[i];

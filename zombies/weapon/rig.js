@@ -74,11 +74,12 @@ export function createWeaponRig(scene) {
       mz: V(), md: V().set(0, 0, -1), mu: V().set(0, 1, 0), mr: V().set(1, 0, 0), mo: V(), lastDir: V().set(0, 0, -1), turnRate: 0,
       src: { ray: { position: V(), quaternion: Q() } }, palm: V(), palmQ: Q(), trigV: 0, gripV: 0,
       twoHand: false, supporting: null, holding: null, racking: null, rackStart: V(), pumpZ0: 0, pumpDisp: 0, rackPull: 0,
-      gripUsed: false, dipT: 0, spares: new Map(), spare: null, model: null, wi: -1, side: 'right', bladeHidden: false,
+      gripUsed: false, dipT: 0, hudFade: 1, spares: new Map(), spare: null, model: null, wi: -1, side: 'right', bladeHidden: false,
     });
     h.rl = RL.createReload((name) => onReloadEvent(h, name));
   }
   function disposeHand(h) {
+    if (h.hud) h.root.add(h.hud.mesh); // back under the hand root, which main.js disposes
     h.models.forEach((m) => { m.removeFromParent(); disposeGun(m); }); h.models.clear();
     h.spares.forEach((s) => s.removeFromParent()); h.spares.clear(); h.spare = null; h.gun = null; h.model = null;
   }
@@ -114,22 +115,51 @@ export function createWeaponRig(scene) {
     for (const k of keys) { const p = local(A[k]); if (p) samples.push(p); }
     const info = { samples, grip: local(A.gripMain) || new THREE.Vector3(), muzzle: local(A.muzzle), support: local(A.gripSupport), stock: local(A.stockEnd), gripInv: null };
     if (A.gripMain) { A.gripMain.updateWorldMatrix(true, false); info.gripInv = new THREE.Matrix4().multiplyMatrices(inv, A.gripMain.matrixWorld).invert(); }
+    if (w.kind !== 'melee') { info.hud = hudSpot(m); info.sight = local(A.sightRear); }
     if (w.kind !== 'melee' && !geomSynced.has(w.id)) { // the hand grabs the model's fore-end: steer two-hand aim toward exactly that point
       geomSynced.add(w.id); H.setGeometry(H.paramsFor(w), info.support ? info.support.toArray() : null, info.stock ? info.stock.toArray() : null);
     }
     return info;
+  }
+  // The ammo / health panel rides on the gun above the wrist (gun space; the old fixed spot HUD_AT), lifted clear of
+  // whatever the model has there (carry handles, scopes), so it never cuts through the gun.
+  const HUD_AT = [0, 0.105, 0.04], HUD_HALF = [0.07, 0.035], HUD_CLEAR = 0.045; // centre; footprint half x / z; centre above the top
+  function hudSpot(m) {
+    let top = -Infinity; const p = new THREE.Vector3();
+    m.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return; const pos = o.geometry.attributes.position; // skinned at rest with an identity bind: gun space
+      for (let i = 0; i < pos.count; i++) { p.fromBufferAttribute(pos, i); if (Math.abs(p.x - HUD_AT[0]) < HUD_HALF[0] && Math.abs(p.z - HUD_AT[2]) < HUD_HALF[1] && p.y > top) top = p.y; }
+    });
+    return new THREE.Vector3(HUD_AT[0], Math.max(HUD_AT[1], top + HUD_CLEAR), HUD_AT[2]);
+  }
+  function mountHud(h) {
+    if (!h.hud) return; const mesh = h.hud.mesh, info = h.gun && h.gun.userData.rigInfo;
+    if (info && info.hud) { if (mesh.parent !== h.gun) h.gun.add(mesh); mesh.position.copy(info.hud); }
+    else { if (mesh.parent !== h.root) h.root.add(mesh); mesh.position.fromArray(HUD_AT); }
+    h.hudFade = 1; mesh.material.opacity = 1;
+  }
+  // while the eye is on the sight line (aiming down the sights) the panel fades out of the way
+  const HUD_ADS = { depth: 0.42, radius: 0.035, spread: 0.2, faded: 0.1, rate: 10 };
+  function fadeHud(h, dt) {
+    const info = h.gun && h.gun.userData.rigInfo; if (!h.hud || !info || !info.sight) return;
+    _v3.copy(_head); h.gun.worldToLocal(_v3);
+    const dz = _v3.z - info.sight.z, lat = Math.hypot(_v3.x - info.sight.x, _v3.y - info.sight.y);
+    const ads = dz > -0.02 && dz < HUD_ADS.depth && lat < HUD_ADS.radius + dz * HUD_ADS.spread;
+    h.hudFade += ((ads ? HUD_ADS.faded : 1) - h.hudFade) * (1 - Math.exp(-HUD_ADS.rate * dt));
+    h.hud.mesh.material.opacity = h.hudFade; h.hud.mesh.visible = h.hudFade > 0.02;
   }
   function equip(h, force = true) {
     const it = itemOf(h);
     if (!force && it && h.model && h.rl.wi === it.wi && h.model === h.models.get(it.wi * 4 + it.tier)) { h.side = sideOf(h); return; } // same gun: keep its state
     h.models.forEach((g) => { g.visible = false; if (g.parent) g.removeFromParent(); }); // cached but out of the scene graph (no matrix updates)
     h.gun = null; h.model = null; h.wi = -1; h.twoHand = false; h.push.set(0, 0, 0); h.pitch = 0; h.heat = 0; h.portOpen = 0; h.spinA = 0;
-    if (!it) { h.side = sideOf(h); return; }
+    if (!it) { h.side = sideOf(h); mountHud(h); return; }
     RL.normalize(it);
     const m = modelFor(h, it), w = WEAPONS[it.wi]; m.visible = true; h.gun = m; h.model = m; h.wi = it.wi; h.side = sideOf(h);
     RL.attach(h.rl, it); h.rl.autoCycle = assisted();
     H.reset(h.hs); const mz = m.userData.rigInfo.muzzle; if (mz) H.setMuzzle(h.hs, -mz.z, mz.y);
     if (w.kind === 'melee') h.hs.init = false;
+    mountHud(h);
   }
   function release(h) {
     const it = itemOf(h); if (it && h.rl.p) RL.abort(h.rl, it);
@@ -419,6 +449,7 @@ export function createWeaponRig(scene) {
       }
       partState(h, it, w, t);
       applyPartState(h.gun, h.ps);
+      fadeHud(h, dt);
     }
     poseHands(dt);
   }

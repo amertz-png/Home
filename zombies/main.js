@@ -1162,4 +1162,4 @@ function spawnVariant(variant, typeName = 'walker', pos = null) {
 function dismember(zIndex, bone) { return zs.dismember(zombies[zIndex], bone); }
 // `horde` keeps the old test surface (pose / commit); the skinned renderer is zs.horde
 const hordeCompat = { pose(z) { if (z.state !== 'dead') zs.poseNow(z); }, commit() {}, get skinned() { return zs.horde; } };
-window.__z = { mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, rig, ballistics, refill, holster, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook
+window.__z = { mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, rig, ballistics, refill, holster, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, collectDrop, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook
