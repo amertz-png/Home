@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breach Night - debug gallery test</title>
+<style>
+  html, body { margin: 0; background: #101114; color: #cfd3d8; font: 12px/1.3 system-ui, sans-serif; }
+  #wrap { padding: 10px; }
+  canvas { display: block; width: 1300px; height: 860px; background: #2a2d33; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../lib/three.module.js" } }</script>
+</head>
+<body>
+<div id="wrap"></div>
+<script type="module">
+// Standalone harness for zombies/game/debug.js, driven by test/debug.verify.mjs through window.__d.
+// Builds the real UIPanel from lib/xrkit.js with the in-game menu theme, mounts the debug page on it exactly as the
+// menu does, and clicks buttons by casting a ray at the panel (UIPanel.pointAt + click), like a controller laser.
+// All actions are stubs that record their calls. ?tab=zombies|weapons|world picks the tab shown on load.
+import * as THREE from 'three';
+import { UIPanel } from '../../lib/xrkit.js?v=3';
+import { createDebugPage, debugRequested, DEBUG_VARIANTS, DEBUG_TYPES, LIMB_BONES, HEAD_BONE, TABS } from '../../zombies/game/debug.js?v=3';
+import { VARIANTS } from '../../zombies/data/variants.js?v=3';
+import { ZTYPES } from '../../zombies/data/zombies.js?v=3';
+import { WEAPONS } from '../../zombies/data/weapons.js?v=3';
+
+const q = new URLSearchParams(location.search);
+const ui = new UIPanel(1.3, 0.86, 1000);
+Object.assign(ui.theme, { bg: 'rgba(14,10,10,0.94)', btn: '#3a2320', btnOn: '#b3392c', btnHover: '#5a322c' }); // main.js menu theme
+document.getElementById('wrap').appendChild(ui.p.canvas);
+
+// ---- stub actions: record every call; a few return values like the real integration would
+const calls = [];
+const QUALITIES = ['auto', 'low', 'medium', 'high', 'ultra'];
+let qi = 0;
+const rec = (name, ret) => (...args) => { calls.push({ name, args: JSON.parse(JSON.stringify(args)) }); return typeof ret === 'function' ? ret(...args) : ret; };
+const actions = {
+  back: rec('back'),
+  state: () => ({ round: 7, ragdollOnKill: false, infiniteAmmo: false, god: false, blackout: true, flashlight: true, shadows: false, perfHud: false, quality: 'auto', hitZones: false, roomDebug: false, timeScale: 1 }),
+  spawnVariant: rec('spawnVariant'), spawnType: rec('spawnType'), spawnLineup: rec('spawnLineup'), killAll: rec('killAll'),
+  setRagdollOnKill: rec('setRagdollOnKill'), dismemberNearest: rec('dismemberNearest'), setRound: rec('setRound'),
+  giveWeapon: rec('giveWeapon'), setInfiniteAmmo: rec('setInfiniteAmmo'), setGodMode: rec('setGodMode'), addPoints: rec('addPoints'),
+  setBlackout: rec('setBlackout'), setFlashlight: rec('setFlashlight'), setShadows: rec('setShadows'), setPerfHud: rec('setPerfHud'),
+  cycleQuality: rec('cycleQuality', () => QUALITIES[qi = (qi + 1) % QUALITIES.length]),
+  setHitZones: rec('setHitZones'), setRoomDebug: rec('setRoomDebug'), setTimeScale: rec('setTimeScale'),
+};
+// fixed "random" sequence for the limb picker
+const RNG_SEQ = [0, 0.37, 0.99, 0.5];
+let ri = 0;
+const rng = () => RNG_SEQ[ri++ % RNG_SEQ.length];
+
+const page = createDebugPage({ ui, theme: ui.theme, actions, rng });
+let drawErrors = 0;
+ui.draw = (c) => { try { page.draw(c); } catch (e) { drawErrors++; throw e; } };
+ui.buttons = page.buttons(); page.onShow();
+if (q.get('tab')) page.setTab(q.get('tab'));
+
+// ray at canvas pixel (px, py): the panel mesh sits at the origin facing +Z
+const _o = new THREE.Vector3(), _d = new THREE.Vector3(0, 0, -1);
+function pointAt(px, py) { _o.set((px / ui.p.w - 0.5) * ui.p.wm, (0.5 - py / ui.p.h) * ui.p.hm, 1); return ui.pointAt(_o, _d); }
+function clickAt(px, py) { pointAt(px, py); return ui.click(); }
+const labelOf = (b) => (typeof b.label === 'function' ? b.label() : b.label);
+function list() { return ui.buttons.map((b) => ({ label: labelOf(b), x: b.x, y: b.y, w: b.w, h: b.h, on: b.on ? !!b.on() : false })); }
+function clickLabel(label) {
+  const b = ui.buttons.find((x) => labelOf(x) === label); if (!b) throw new Error(`no button "${label}" on tab ${page.tab}: ${list().map((x) => x.label).join(' | ')}`);
+  const n = calls.length, ok = clickAt(b.x + b.w / 2, b.y + b.h / 2);
+  if (!ok) throw new Error(`click on "${label}" did not hit`);
+  return calls.slice(n);
+}
+// layout sanity: every button inside the canvas, no overlaps, label fits its button at its font
+function layout() {
+  const c = ui.p.ctx, bad = [];
+  for (const b of ui.buttons) {
+    if (b.x < 0 || b.y < 0 || b.x + b.w > ui.p.w || b.y + b.h > ui.p.h) bad.push(`outside: ${labelOf(b)}`);
+    c.font = `600 ${b.font || 26}px system-ui, sans-serif`; const tw = c.measureText(labelOf(b)).width;
+    if (tw > b.w - 12) bad.push(`label too wide (${Math.round(tw)} > ${b.w - 12}): ${labelOf(b)}`);
+    if (b.h < 50) bad.push(`too short to point at: ${labelOf(b)}`);
+    for (const o of ui.buttons) if (o !== b && b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h) bad.push(`overlap: ${labelOf(b)} / ${labelOf(o)}`);
+  }
+  return bad;
+}
+// fraction of canvas pixels that are not the background colour (crude "something was drawn" check)
+function inked() {
+  const cv = document.createElement('canvas'); cv.width = ui.p.w; cv.height = ui.p.h; // read a copy, not the panel canvas
+  const cc = cv.getContext('2d', { willReadFrequently: true }); cc.drawImage(ui.p.canvas, 0, 0);
+  const { data } = cc.getImageData(0, 0, ui.p.w, ui.p.h); let n = 0;
+  for (let i = 0; i < data.length; i += 4 * 7) if (data[i] > 40 || data[i + 1] > 40 || data[i + 2] > 40) n++;
+  return n / (data.length / (4 * 7));
+}
+// a page with no actions wired, and one whose actions throw: must never throw out of a click
+function robustness() {
+  const out = {};
+  for (const [name, acts] of [['none', {}], ['throws', { spawnVariant() { throw new Error('boom'); }, setGodMode() { throw new Error('nope'); }, state() { throw new Error('bad state'); } }]]) {
+    const u = new UIPanel(1.3, 0.86, 1000), p = createDebugPage({ ui: u, actions: acts }); u.draw = (c) => p.draw(c); p.onShow();
+    const res = [];
+    for (const t of TABS) { p.setTab(t); for (const b of u.buttons) { try { u.hover = b; u.click(); res.push(null); } catch (e) { res.push(String(e)); } } }
+    p.setTab('zombies'); u.hover = u.buttons.find((b) => labelOf(b) === 'Civilian'); u.click();
+    out[name] = { errors: res.filter(Boolean), status: p.status, god: p.state.god };
+  }
+  return out;
+}
+
+window.__d = {
+  ready: true, page, ui, calls, list, clickLabel, clickAt, pointAt, layout, inked, robustness, redraw: () => ui.redraw(),
+  get drawErrors() { return drawErrors; },
+  setTab: (t) => page.setTab(t), get tab() { return page.tab; }, get status() { return page.status; }, get pageState() { return JSON.parse(JSON.stringify(page.state)); },
+  consts: { DEBUG_VARIANTS, DEBUG_TYPES, LIMB_BONES, HEAD_BONE, TABS, RNG_SEQ, weapons: WEAPONS.map((w) => w.name), variantKeys: Object.keys(VARIANTS), typeKeys: Object.keys(ZTYPES) },
+  debugRequested: (s) => debugRequested(s),
+};
+</script>
+</body>
+</html>
