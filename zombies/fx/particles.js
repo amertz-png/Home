@@ -15,6 +15,7 @@ export const PARTICLE_TUNING = {
   solidCap: 1100,          // solid pool size at quality.particles = 1
   glowCap: 1100,           // glow pool size at quality.particles = 1
   maxMult: 1.25,           // buffers are allocated for cap * maxMult (the ultra tier)
+  capWait: 2,              // s: a new pool size waits for the ring to empty (no particles vanish mid-wave), at most this long
   atlasCell: 128,          // px per atlas cell (atlas is 4 x 2 cells)
   floorY: 0,               // floor plane particles collide with
   floorPad: 0.012,         // resting height above the floor, metres
@@ -268,6 +269,7 @@ export class ParticleSystem {
     const T = PARTICLE_TUNING, glow = !!opts.glow;
     this.glow = glow; this.baseCap = opts.cap || (glow ? T.glowCap : T.solidCap); this.maxCap = Math.ceil(this.baseCap * T.maxMult);
     this.cap = this.baseCap; this.mult = 1;            // mult scales cone()/burst() counts with the quality tier
+    this._capWant = 0; this._capAt = 0;                // pool size waiting for the ring to empty (setQuality)
     this.head = 0; this.tail = 0; this.count = 0;      // ring: slots [tail, tail + count) may be alive
     this.live = 0; this.time = 0; this.floorY = T.floorY;
     /** Called as onFloor(x, z, tag, size) when a FLOOR.DIE particle with tag > 0 lands. */
@@ -385,6 +387,7 @@ export class ParticleSystem {
     }
     this.live = live;
     while (this.count > 0 && die[this.tail] <= time) { this.tail = this.tail + 1 === cap ? 0 : this.tail + 1; this.count--; }
+    if (this._capWant && (this.count === 0 || time - this._capAt > PARTICLE_TUNING.capWait)) { this.clear(); this.cap = this._capWant; this._capWant = 0; return; }
     // upload what changed (a frame that was never drawn may still hold un-uploaded ranges: send everything then)
     const full = this._full || !this._drawn;
     flagRange(this.dynBuf, this._ra, this._rb, first, n, cap, DYN, full);
@@ -399,11 +402,13 @@ export class ParticleSystem {
     this.head = this.tail = this.count = this.live = 0; this._sFirst = -1; this._sCount = 0; this._full = true;
     this.die.fill(0); this.stat.fill(0); this.bloomDie.fill(0); this.points.geometry.setDrawRange(0, 0);
   }
-  /** q = ctx.quality: particles (multiplier), glowSprites. Changing the pool size clears the pool. */
+  /** q = ctx.quality: particles (multiplier), glowSprites. A new pool size applies once the ring is empty (<= capWait s). */
   setQuality(q) {
     const m = Math.max(0.1, Math.min(PARTICLE_TUNING.maxMult, q && q.particles !== undefined ? q.particles : 1)), cap = Math.max(16, Math.min(this.maxCap, Math.round(this.baseCap * m)));
     this.mult = m; this.bloomCap = Math.max(0, Math.min(PARTICLE_TUNING.bloomMax, q && q.glowSprites !== undefined ? q.glowSprites : 16));
-    if (cap !== this.cap) { this.clear(); this.cap = cap; }
+    // the ring cannot change size under live particles: the new size waits until it is empty (or capWait), so a governor
+    // step mid-wave does not wipe every spark, ember and blood drop in flight (the burst sizes follow mult at once)
+    if (cap === this.cap) this._capWant = 0; else if (this.count === 0) { this.clear(); this.cap = cap; this._capWant = 0; } else { this._capWant = cap; this._capAt = this.time; }
   }
   dispose() {
     if (this.points.parent) this.points.parent.remove(this.points);

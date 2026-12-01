@@ -89,8 +89,11 @@ function prewarmGovernor(root = scene) {
   const n0 = renderer.info.programs ? renderer.info.programs.length : 0;
   const pool = (q) => (q.shafts > 0 ? MOOD.shaftPool : 0); // the shaft pools' opening count is a darkness-shader define
   const cur = moodQ(ctx.quality); // the shadow-map size is no program change: keep the current map (no re-allocation)
-  for (let k = i - 1; k >= 0; k--) { const q = QUALITY[QUALITY_ORDER[k]], m = moodQ(q); if (m.shadows) m.shadows = cur.shadows; mood.setQuality(m); mood.setShafts({ pool: pool(q) }); renderer.compile(root, camera, scene); }
+  const mats = new Set();
+  for (let k = i - 1; k >= 0; k--) { const q = QUALITY[QUALITY_ORDER[k]], m = moodQ(q); if (m.shadows) m.shadows = cur.shadows; mood.setQuality(m); mood.setShafts({ pool: pool(q) }); for (const x of renderer.compile(root, camera, scene)) mats.add(x); }
   mood.setQuality(moodQ(ctx.quality)); mood.setShafts({ pool: pool(ctx.quality) }); renderer.compile(root, camera, scene);
+  // first use of a program (link status, info log, uniform and attribute locations) blocks too: do it now, not on the step
+  for (const m of mats) { const pr = renderer.properties.get(m).programs; if (pr) for (const p of pr.values()) { p.getUniforms(); p.getAttributes(); } }
   return (renderer.info.programs ? renderer.info.programs.length : 0) - n0;
 }
 ctx.fn.prewarm = prewarmGovernor;
