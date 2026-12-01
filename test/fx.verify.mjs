@@ -103,7 +103,12 @@ for (const grade of ['0', '1']) {
     else console.log('  (heap check skipped: gc / performance.memory unavailable)');
   }
   // ---- quality changes resize pools without errors
-  const qc = await ev(() => { const f = window.__fx, fx = f.fx, r = {}; for (const t of ['low', 'medium', 'high', 'ultra']) { fx.setQuality(f.QUALITY[t]); f.holes(); f.blood(); f.brass(); f.step(2); const c = f.counts(); r[t] = { solidCap: c.solidCap, decals: c.decalCaps.reduce((a, b) => a + b, 0), casings: c.debrisCaps.casing, dust: fx.dust.count }; } fx.setQuality(f.QUALITY.high); return r; });
+  // (a new particle pool size waits for the ring to empty, at most PARTICLE_TUNING.capWait seconds: a governor step mid-wave
+  // must not wipe the particles in flight)
+  const keep = await ev(() => { const f = window.__fx, fx = f.fx; fx.setQuality(f.QUALITY.high); fx.clear(); f.holes(); f.blood(); f.step(2, false); const before = fx.solid.live; fx.setQuality(f.QUALITY.low); f.step(1, false); return { before, after: fx.solid.live, cap: fx.solid.cap }; });
+  assert.ok(keep.before > 0 && keep.after > 0 && keep.cap === 1100, `a tier change keeps the live particles: ${JSON.stringify(keep)}`);
+  ok(`tier change mid-burst keeps live particles (${keep.before} -> ${keep.after}), new pool size waits for the ring to empty`);
+  const qc = await ev(() => { const f = window.__fx, fx = f.fx, r = {}, wait = Math.ceil((f.PARTICLE_TUNING.capWait + 0.1) * 60); for (const t of ['low', 'medium', 'high', 'ultra']) { fx.setQuality(f.QUALITY[t]); f.step(wait, false); f.holes(); f.blood(); f.brass(); f.step(2); const c = f.counts(); r[t] = { solidCap: c.solidCap, decals: c.decalCaps.reduce((a, b) => a + b, 0), casings: c.debrisCaps.casing, dust: fx.dust.count }; } fx.setQuality(f.QUALITY.high); return r; });
   ok(`quality tiers: ${Object.entries(qc).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(', ')}`);
   assert.ok(qc.low.solidCap < qc.high.solidCap && qc.low.decals < qc.ultra.decals);
   // ---- sounds routed
