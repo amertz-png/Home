@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breach Night - gun models</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0e10; color: #cfd3d8; font: 12px/1.3 system-ui, sans-serif; overflow: hidden; }
+  #c { display: block; width: 100vw; height: 100vh; }
+  #hud { position: absolute; left: 8px; top: 6px; pointer-events: none; text-shadow: 0 1px 2px #000; white-space: pre; }
+  #labels span { position: absolute; transform: translate(-50%, 0); background: rgba(0, 0, 0, .55); padding: 1px 6px; border-radius: 3px; white-space: nowrap; pointer-events: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../lib/three.module.js", "three/addons/": "../../lib/three-addons/" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas><div id="hud"></div><div id="labels"></div>
+<script type="module">
+// Gallery + parts demo for zombies/weapon/models.js. Driven by test/guns.verify.mjs through window.__g; by hand:
+//   ?gun=<id>   ?mode=views|parts|tiers|gallery|display|spare|anim   ?anchors=1   ?quality=low
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildGun, applyPartState, setGunTier, buildSpareMag, buildDisplayGun, disposeGun, gunStats, setGunQuality, loadGunGlb, GUN_IDS } from '../../zombies/weapon/models.js?v=3';
+import { GUN_MODELS } from '../../zombies/data/gunModels.js?v=3';
+import { textures } from '../../zombies/render/textures.js?v=3';
+
+const q = new URLSearchParams(location.search);
+if (q.get('quality') === 'low') { textures.configure({ quality: 'low' }); setGunQuality({ name: 'low' }); }
+const canvas = document.getElementById('c'), hud = document.getElementById('hud'), labels = document.getElementById('labels');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.setScissorTest(true);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15171a);
+{ const p = new THREE.PMREMGenerator(renderer), rs = new RoomEnvironment(); scene.environment = p.fromScene(rs, 0.04).texture; scene.environmentIntensity = 0.55; p.dispose(); rs.dispose(); }
+const key = new THREE.DirectionalLight(0xfff0dc, 2.6); key.position.set(1.5, 2.4, 1.6); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
+Object.assign(key.shadow.camera, { left: -0.8, right: 0.8, top: 0.8, bottom: -0.8, near: 0.1, far: 8 }); key.shadow.bias = -0.0008; key.shadow.normalBias = 0.002;
+const rim = new THREE.DirectionalLight(0x9ab8ff, 0.9); rim.position.set(-2, 1.0, -1.5);
+const hemi = new THREE.HemisphereLight(0xb8c4d8, 0x2a241c, 0.25);
+scene.add(key, key.target, rim, hemi);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.92 })); floor.rotation.x = -PI2(); floor.receiveShadow = true; scene.add(floor);
+function PI2() { return Math.PI / 2; }
+const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 30);
+const stage = new THREE.Group(); scene.add(stage);
+let live = [];   // guns on stage (disposed on clear)
+
+function clear() { for (const g of live) { if (g.userData.rig) disposeGun(g); } live = []; stage.clear(); labels.innerHTML = ''; }
+function bounds(o) { o.updateMatrixWorld(true); const b = new THREE.Box3(); o.traverse((m) => { if (m.isMesh) { m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld); b.union(bb); } }); return b; }
+function anchorGizmos(gun) {
+  for (const [k, a] of Object.entries(gun.userData.anchors)) {
+    if (!a) continue;
+    const ax = new THREE.AxesHelper(0.025); ax.material.depthTest = false; ax.renderOrder = 50; a.add(ax);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffee00, depthTest: false })); dot.renderOrder = 51; a.add(dot);
+  }
+}
+function place(gun, floorY = 0) { const b = bounds(gun); gun.position.y += floorY - b.min.y + 0.0005; return gun; }
+
+// view helpers: side, three-quarter, first person (camera relative to the gun's gripMain)
+function frame(gun, kind, vp) {
+  const b = bounds(gun), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  cam.aspect = vp[2] / vp[3]; cam.fov = 26; cam.updateProjectionMatrix();
+  const tn = Math.tan((cam.fov * Math.PI) / 360), d = Math.max((s.z * 0.56) / (tn * cam.aspect), (s.y * 0.75) / tn, 0.2);
+  if (kind === 'side') { cam.position.set(c.x + d, c.y + d * 0.06, c.z); cam.lookAt(c); }
+  else if (kind === 'left') { cam.position.set(c.x - d, c.y + d * 0.06, c.z); cam.lookAt(c); }
+  else if (kind === 'tq') { cam.position.set(c.x + d * 0.62, c.y + d * 0.38, c.z - d * 0.62); cam.lookAt(c); }
+  else if (kind === 'tqback') { cam.position.set(c.x + d * 0.55, c.y + d * 0.42, c.z + d * 0.62); cam.lookAt(c); }
+  else if (kind === 'fp') { // eye behind the rear sight (shouldered) or at arm's length (pistols / no stock), slightly left
+    const A = gun.userData.anchors, sr = A.sightRear || A.gripMain, p = sr.getWorldPosition(new THREE.Vector3()), long = !!A.stockEnd;
+    cam.fov = 55; cam.aspect = vp[2] / vp[3]; cam.updateProjectionMatrix();
+    if (long) { const e = A.stockEnd.getWorldPosition(new THREE.Vector3()); cam.position.set(p.x - 0.075, p.y + 0.06, e.z + 0.12); }
+    else cam.position.set(p.x - 0.07, p.y + 0.07, p.z + 0.34);
+    cam.lookAt(p.x - 0.01, p.y - 0.02, p.z - 0.6);
+  }
+}
+function renderViews(gun, kinds) { // first view: top half, full width; the others share the bottom half
+  const W = innerWidth, H = innerHeight, n = kinds.length, h2 = Math.floor(H / 2);
+  for (let i = 0; i < n; i++) {
+    const vp = n === 1 ? [0, 0, W, H] : i === 0 ? [0, h2, W, H - h2] : [Math.floor(((i - 1) * W) / (n - 1)), 0, Math.floor(W / (n - 1)), h2];
+    renderer.setViewport(...vp); renderer.setScissor(...vp); frame(gun, kinds[i], vp); renderer.render(scene, cam);
+  }
+}
+
+const OPEN = { slide: 1, slideLocked: true, mag: 0.55, magVisible: true, trigger: 1, hammer: 1, selector: 2, portCover: 1, cylinderOpen: 1, cylinderSpin: 0.5, pump: 1, breakOpen: 1, bolt: 1, spin: 0.4, cell: 0.6, vent: 1, heat: 1, glow: 1, charge: 1, time: 0.5 };
+const IDLE = { glow: 0.35, charge: 0.6, magVisible: true, time: 0 };
+const state = {};
+function setState(src) { for (const k in state) delete state[k]; Object.assign(state, src); }
+
+const api = {
+  ids: GUN_IDS, ready: false, models: GUN_MODELS, scene, renderer,
+  stats: () => GUN_IDS.map((id) => ({ id, ...gunStats(id) })),
+  /** one gun, three views (side | three-quarter | first person) */
+  views(id, { tier = 0, st = IDLE, anchors = false, kinds = ['side', 'tq', 'fp'] } = {}) {
+    clear(); const gun = buildGun(id, tier); setState(st); applyPartState(gun, state); stage.add(gun); live.push(gun); place(gun, 0);
+    if (anchors) anchorGizmos(gun);
+    hud.textContent = `${id}  tier ${tier}  ${gun.userData.triangles} tris  ${gun.userData.drawCalls} draw calls  parts: ${Object.keys(gun.userData.parts).join(' ')}`;
+    renderViews(gun, kinds); return api.info(gun);
+  },
+  /** parts demo: rest | open (all parts driven) | open from the back */
+  parts(id, { st = OPEN } = {}) {
+    clear(); const gun = buildGun(id, 0); stage.add(gun); live.push(gun); place(gun, 0.04); setState(st); applyPartState(gun, state);
+    hud.textContent = `${id}  parts: ${Object.keys(gun.userData.parts).join(' ')}  (state: all parts at 1, mag half out)`;
+    renderViews(gun, ['left', 'tq', 'tqback']); return api.info(gun);
+  },
+  tiers(id) {
+    clear(); const W = innerWidth, H = innerHeight, guns = [0, 1, 2].map((t) => { const g = buildGun(id, t); setState({ ...IDLE, glow: 0.8, time: 0.3 }); applyPartState(g, state); return g; });
+    for (let i = 0; i < 3; i++) { stage.clear(); stage.add(guns[i]); place(guns[i], 0); const vp = [Math.floor((i * W) / 3), 0, Math.floor(W / 3), H]; renderer.setViewport(...vp); renderer.setScissor(...vp); frame(guns[i], 'tq', vp); renderer.render(scene, cam); }
+    live = guns; hud.textContent = `${id}  overclock tiers 0 | 1 | 2`; return api.info(guns[2]);
+  },
+  /** every gun's display (rack) version on a wall-like grid, one draw call each */
+  display() {
+    clear(); const n = GUN_IDS.length, cols = 3;
+    GUN_IDS.forEach((id, i) => { const m = buildDisplayGun(id); m.rotation.y = -Math.PI / 2; const col = i % cols, row = Math.floor(i / cols); m.position.set((col - 1) * 1.0, 0.04 + (6 - row) * 0.17, 0); stage.add(m); });
+    const W = innerWidth, H = innerHeight; renderer.setViewport(0, 0, W, H); renderer.setScissor(0, 0, W, H);
+    cam.aspect = W / H; cam.fov = 30; cam.updateProjectionMatrix(); cam.position.set(0, 0.62, 2.9); cam.lookAt(0, 0.62, 0); renderer.render(scene, cam);
+    hud.textContent = `display versions (${n} meshes, ${renderer.info.render.calls} draw calls incl. floor)`; return { calls: renderer.info.render.calls };
+  },
+  spare() {
+    clear(); const W = innerWidth, H = innerHeight; const list = GUN_IDS.map((id) => buildSpareMag(id)).filter(Boolean);
+    list.forEach((m, i) => { const col = i % 6, row = Math.floor(i / 6); m.position.set((col - 2.5) * 0.16, 0.2 + (2 - row) * 0.22, 0); stage.add(m); });
+    renderer.setViewport(0, 0, W, H); renderer.setScissor(0, 0, W, H); cam.aspect = W / H; cam.fov = 30; cam.updateProjectionMatrix(); cam.position.set(0.5, 0.5, 1.5); cam.lookAt(0, 0.3, 0); renderer.render(scene, cam);
+    hud.textContent = `spare magazines / loaders / cells: ${list.length}`; return { count: list.length, tris: list.map((m) => m.userData.triangles) };
+  },
+  gallery() {
+    clear(); const W = innerWidth, H = innerHeight, cols = 3; const guns = GUN_IDS.map((id) => { const g = buildGun(id, 0); setState(IDLE); applyPartState(g, state); return g; });
+    guns.forEach((g, i) => { const col = i % cols, row = Math.floor(i / cols); g.rotation.y = -Math.PI / 2; g.position.set((col - 1) * 1.05, (6 - row) * 0.20, 0); stage.add(g); live.push(g); });
+    renderer.setViewport(0, 0, W, H); renderer.setScissor(0, 0, W, H); cam.aspect = W / H; cam.fov = 30; cam.updateProjectionMatrix(); cam.position.set(0, 0.62, 3.1); cam.lookAt(0, 0.62, 0);
+    key.shadow.camera.left = -2; key.shadow.camera.right = 2; key.shadow.camera.top = 2; key.shadow.camera.bottom = -2; key.shadow.camera.updateProjectionMatrix();
+    renderer.render(scene, cam); hud.textContent = `all ${guns.length} guns (held versions), ${renderer.info.render.calls} draw calls`;
+    key.shadow.camera.left = -0.8; key.shadow.camera.right = 0.8; key.shadow.camera.top = 0.8; key.shadow.camera.bottom = -0.8; key.shadow.camera.updateProjectionMatrix();
+    return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+  },
+  async glb(url, id = 'ar') {
+    clear(); const gun = await loadGunGlb(id, url); stage.add(gun); live.push(gun); place(gun, 0); anchorGizmos(gun);
+    const before = {}; for (const [k, p] of Object.entries(gun.userData.parts)) before[k] = p.getWorldPosition(new THREE.Vector3()).toArray();
+    setState({ ...OPEN, mag: 1 }); applyPartState(gun, state); gun.updateMatrixWorld(true);
+    const moved = {}; for (const [k, p] of Object.entries(gun.userData.parts)) { const a = p.getWorldPosition(new THREE.Vector3()), b = new THREE.Vector3().fromArray(before[k]); moved[k] = +a.distanceTo(b).toFixed(4); const qw = p.getWorldQuaternion(new THREE.Quaternion()); moved[k + '.rot'] = +(2 * Math.acos(Math.min(1, Math.abs(qw.w)))).toFixed(3); }
+    setState({ ...IDLE, mag: 0.5, slide: 1, portCover: 1, trigger: 1 }); applyPartState(gun, state);
+    hud.textContent = `glTF override (${id}): parts ${Object.keys(gun.userData.parts).join(' ')}; anchors ${Object.entries(gun.userData.anchors).filter(([, v]) => v).map(([k]) => k).join(' ')}`;
+    renderViews(gun, ['side', 'tq']);
+    return { parts: Object.keys(gun.userData.parts), anchors: Object.fromEntries(Object.entries(gun.userData.anchors).map(([k, v]) => [k, v ? v.getWorldPosition(new THREE.Vector3()).toArray().map((x) => +x.toFixed(3)) : null])), moved, tris: gun.userData.triangles, calls: gun.userData.drawCalls };
+  },
+  /** checks on one gun: anchors, parts move, anchors ride their parts, applyPartState allocation-free-ish timing */
+  check(id) {
+    const gun = buildGun(id, 0); const ud = gun.userData, out = { id, anchors: {}, moved: {}, ride: {}, tris: ud.triangles, calls: ud.drawCalls, mats: ud.materials };
+    for (const [k, a] of Object.entries(ud.anchors)) out.anchors[k] = a ? a.getWorldPosition(new THREE.Vector3()).toArray().map((x) => +x.toFixed(4)) : null;
+    gun.updateMatrixWorld(true);
+    const pos0 = {}, q0 = {}; for (const [k, p] of Object.entries(ud.parts)) { pos0[k] = p.getWorldPosition(new THREE.Vector3()); q0[k] = p.getWorldQuaternion(new THREE.Quaternion()); }
+    const an0 = {}; for (const [k, a] of Object.entries(ud.anchors)) if (a) an0[k] = a.getWorldPosition(new THREE.Vector3());
+    applyPartState(gun, OPEN); gun.updateMatrixWorld(true);
+    for (const [k, p] of Object.entries(ud.parts)) out.moved[k] = +(p.getWorldPosition(new THREE.Vector3()).distanceTo(pos0[k]) + p.getWorldQuaternion(new THREE.Quaternion()).angleTo(q0[k]) * 0.01).toFixed(4);
+    for (const [k, a] of Object.entries(ud.anchors)) if (a) out.ride[k] = +a.getWorldPosition(new THREE.Vector3()).distanceTo(an0[k]).toFixed(4);
+    applyPartState(gun, { magVisible: false }); out.magHidden = ud.rig.mag ? ud.rig.mag.scale.x === 0 : null;
+    const t0 = performance.now(); for (let i = 0; i < 20000; i++) { OPEN.slide = (i % 10) / 10; applyPartState(gun, OPEN); } out.applyUs = +(((performance.now() - t0) / 20000) * 1000).toFixed(3); OPEN.slide = 1;
+    const sp = buildSpareMag(id); out.spare = sp ? { tris: sp.userData.triangles, calls: sp.userData.drawCalls } : null;
+    const dsp = buildDisplayGun(id); out.display = { tris: dsp.userData.triangles, calls: 1, mats: Array.isArray(dsp.material) ? dsp.material.length : 1 };
+    disposeGun(gun); return out;
+  },
+  info(gun) {
+    const gl = renderer.getContext(), progs = renderer.info.programs || [];
+    return { calls: renderer.info.render.calls, programs: progs.length, linked: progs.filter((p) => gl.getProgramParameter(p.program, gl.LINK_STATUS)).length, keys: progs.map((p) => p.name || p.cacheKey.slice(0, 40)), tris: gun ? gun.userData.triangles : 0 };
+  },
+  render() { renderer.render(scene, cam); },
+  resize() { renderer.setSize(innerWidth, innerHeight, false); },
+};
+window.__g = api;
+addEventListener('resize', () => api.resize());
+renderer.info.autoReset = true;
+const mode = q.get('mode') || 'views', gid = q.get('gun') || 'pistol';
+if (mode === 'views') api.views(gid, { anchors: q.get('anchors') === '1', tier: +(q.get('tier') || 0) });
+else if (mode === 'parts') api.parts(gid);
+else if (mode === 'tiers') api.tiers(gid);
+else if (mode === 'gallery') api.gallery();
+else if (mode === 'display') api.display();
+else if (mode === 'spare') api.spare();
+else if (mode === 'anim') { // live parts demo for desktop viewing
+  clear(); const gun = buildGun(gid, 0); stage.add(gun); live.push(gun); place(gun, 0.04);
+  const st = { magVisible: true };
+  renderer.setAnimationLoop((ms) => {
+    const t = ms / 1000, w = (k, sp = 1) => 0.5 - 0.5 * Math.cos(t * sp + k);
+    Object.assign(st, { slide: w(0, 2), mag: w(1), trigger: w(2, 3), hammer: w(2.5, 3), selector: Math.floor(t) % 3, portCover: w(3), cylinderOpen: w(4), cylinderSpin: t, pump: w(5, 2), breakOpen: w(6), bolt: w(0.5, 2), spin: t * 8, cell: w(7), vent: w(8), heat: w(9, 0.5), glow: w(10), charge: w(11, 0.7), time: t });
+    applyPartState(gun, st); const W = innerWidth, H = innerHeight; renderer.setViewport(0, 0, W, H); renderer.setScissor(0, 0, W, H); frame(gun, 'tq', [0, 0, W, H]); renderer.render(scene, cam);
+  });
+}
+api.ready = true;
+</script>
+</body>
+</html>

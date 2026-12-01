@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breach Night - player hands test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101114; color: #cfd3d8; font: 12px/1.3 system-ui, sans-serif; overflow: hidden; }
+  #c { display: block; width: 100vw; height: 100vh; }
+  #labels span { position: absolute; transform: translate(-50%, 0); background: rgba(0, 0, 0, .55); padding: 1px 6px; border-radius: 3px; white-space: nowrap; pointer-events: none; }
+  #hud { position: absolute; left: 8px; top: 6px; background: rgba(0, 0, 0, .45); padding: 4px 8px; border-radius: 4px; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../lib/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas><div id="labels"></div><div id="hud"></div>
+<script type="module">
+// Test bench for zombies/player/hands.js. Driven by test/hands.verify.mjs through window.__h; also usable by hand:
+//   ?view=<name>  (grid, fp-pistol, tp-pistol, fp-rifle, tp-rifle, fp-vert, tp-vert, tp-reach, fp-mag, tp-mag, fp-slide,
+//                  tp-pump, fp-blade, tp-hands, close-<pose>)   ?trigger=0..1   ?shadows=0   ?quality=low
+import * as THREE from 'three';
+import { RoomEnvironment } from '../../lib/three-addons/environments/RoomEnvironment.js';
+import { materials as M, triplanar } from '../../zombies/render/materials.js?v=3';
+import { createHands, POSE_NAMES, ZONE_NAMES } from '../../zombies/player/hands.js?v=3';
+import { ARMS, PUSH, ZONES } from '../../zombies/data/hands.js?v=3';
+
+const q = new URLSearchParams(location.search);
+const canvas = document.getElementById('c'), labels = document.getElementById('labels'), hud = document.getElementById('hud');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = q.get('shadows') !== '0'; renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15171b);
+const pm = new THREE.PMREMGenerator(renderer), rs = new RoomEnvironment(); scene.environment = pm.fromScene(rs, 0.04).texture; scene.environmentIntensity = 0.55; pm.dispose(); rs.dispose();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.03, 30);
+const hemi = new THREE.HemisphereLight(0xb8c6e6, 0x2a241c, 0.6), key = new THREE.DirectionalLight(0xfff0dc, 2.6);
+key.position.set(1.6, 3.4, 1.2); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.01;
+Object.assign(key.shadow.camera, { left: -1.4, right: 1.4, top: 1.4, bottom: -1.4, near: 0.5, far: 8 });
+scene.add(hemi, key, key.target); key.target.position.set(0, 1.2, -0.3);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.95 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const quality = q.get('quality') ? { name: q.get('quality') } : { name: 'medium' };
+
+// ---------------------------------------------------------------------------------------------- stand-in weapons
+const metal = triplanar(M.gunmetal()), poly = triplanar(M.polymer()), gripM = triplanar(M.grip()), steel = triplanar(M.slideSteel());
+function box(parent, mat, w, h, d, x, y, z, rx = 0) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d, 2, 2, 2), mat); m.position.set(x, y, z); m.rotation.x = rx; m.castShadow = m.receiveShadow = true; parent.add(m); return m; }
+function cyl(parent, mat, r, len, x, y, z, axis = 'z', seg = 20) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat); m.position.set(x, y, z); if (axis === 'z') m.rotation.x = Math.PI / 2; m.castShadow = m.receiveShadow = true; parent.add(m); return m; }
+function anchor(parent, name, pos, rot) { const o = new THREE.Object3D(); o.name = name; o.position.fromArray(pos); if (rot) o.rotation.set(...rot); parent.add(o); return o; }
+function pistol() { // gun space: +X right, +Y up, barrel -Z, origin at the top of the grip (data/gunModels.js pistol anchors)
+  const g = new THREE.Group();
+  box(g, steel, 0.027, 0.029, 0.190, 0, 0.0305, -0.050);            // slide
+  box(g, poly, 0.025, 0.020, 0.170, 0, 0.007, -0.045);              // frame / dust cover
+  const grip = box(g, gripM, 0.030, 0.108, 0.048, 0, -0.050, 0.034, -0.30); void grip; // raked grip
+  box(g, poly, 0.026, 0.006, 0.050, 0, -0.024, -0.020);             // trigger guard bottom
+  box(g, poly, 0.026, 0.026, 0.006, 0, -0.012, -0.044);             // trigger guard front
+  box(g, metal, 0.006, 0.020, 0.006, 0, -0.006, -0.010, 0.25);      // trigger
+  const a = { gripMain: anchor(g, 'gripMain', [0, -0.050, 0.036], [-0.30, 0, 0]), gripSupport: anchor(g, 'gripSupport', [-0.018, -0.062, 0.038], [-0.30, 0, 0]),
+    slideGrab: anchor(g, 'slideGrab', [0, 0.032, 0.046]), magwell: anchor(g, 'magwell', [0, -0.104, 0.052]) };
+  return { g, a };
+}
+function rifle() { // compact carbine stand-in (smg-like anchors) with a rail-mounted vertical grip
+  const g = new THREE.Group();
+  box(g, metal, 0.032, 0.058, 0.240, 0, 0.026, -0.010);             // receiver
+  cyl(g, poly, 0.0225, 0.230, 0, 0.026, -0.245);                    // handguard
+  cyl(g, metal, 0.008, 0.120, 0, 0.026, -0.410);                    // barrel
+  box(g, poly, 0.010, 0.010, 0.200, 0, 0.052, -0.240);              // top rail
+  box(g, gripM, 0.030, 0.100, 0.042, 0, -0.048, 0.034, -0.28);      // pistol grip
+  box(g, metal, 0.024, 0.140, 0.036, 0, -0.065, -0.070, 0.12);      // magazine
+  box(g, poly, 0.034, 0.060, 0.150, 0, 0.000, 0.180);               // stock
+  const vg = cyl(g, gripM, 0.0155, 0.095, 0, -0.040, -0.215, 'y');  // vertical foregrip
+  const a = { gripMain: anchor(g, 'gripMain', [0, -0.048, 0.034], [-0.28, 0, 0]), gripSupport: anchor(g, 'gripSupport', [0, 0.026, -0.300]),
+    vertGrip: anchor(g, 'vertGrip', [0, -0.048, -0.215], [0, 0, 0]), boltGrab: anchor(g, 'boltGrab', [-0.030, 0.058, -0.06]) };
+  return { g, a, vg };
+}
+function pump() {
+  const g = new THREE.Group();
+  box(g, metal, 0.034, 0.060, 0.200, 0, 0.030, -0.040);
+  cyl(g, metal, 0.011, 0.460, 0, 0.044, -0.360);                    // barrel
+  cyl(g, metal, 0.010, 0.380, 0, 0.012, -0.320);                    // magazine tube
+  cyl(g, triplanar(M.frameWood()), 0.025, 0.160, 0, 0.012, -0.300); // pump forend
+  box(g, gripM, 0.030, 0.090, 0.044, 0, -0.040, 0.040, -0.55);
+  box(g, triplanar(M.frameWood()), 0.036, 0.060, 0.200, 0, -0.012, 0.200);
+  return { g, a: { gripMain: anchor(g, 'gripMain', [0, -0.040, 0.040], [-0.55, 0, 0]), gripSupport: anchor(g, 'gripSupport', [0, 0.012, -0.300]) } };
+}
+function spareMag() { const g = new THREE.Group(); box(g, metal, 0.022, 0.110, 0.034, 0, -0.055, 0, 0); box(g, steel, 0.018, 0.008, 0.028, 0, -0.002, -0.001); return g; }
+function machete() { // grip space: blade along -Z (controller handle)
+  const g = new THREE.Group();
+  cyl(g, gripM, 0.0145, 0.125, 0, 0, -0.005, 'z');
+  const bl = box(g, steel, 0.004, 0.045, 0.40, 0, 0.012, -0.27); void bl;
+  box(g, metal, 0.016, 0.050, 0.010, 0, 0.004, -0.070);
+  return g;
+}
+
+// ---------------------------------------------------------------------------------------------- actors
+const actors = [];
+function eul(x, y, z) { return new THREE.Quaternion().setFromEuler(new THREE.Euler(x * Math.PI / 180, y * Math.PI / 180, z * Math.PI / 180, 'YXZ')); }
+function pose(pos, quat) { return { position: new THREE.Vector3(...pos), quaternion: quat }; }
+// spec: { at: [x, z] body position, yaw, head: [x,y,z] offset, pitch, right / left: { ray: [pos, [pitch, yaw, roll]] }, gun, rightPose, leftPose,
+//         leftAnchor, rightAnchor, trigger, mode, body }
+function addActor(spec) {
+  const root = new THREE.Group(); root.position.set(spec.at ? spec.at[0] : 0, 0, spec.at ? spec.at[1] : 0); root.rotation.y = (spec.yaw || 0) * Math.PI / 180; scene.add(root);
+  root.updateMatrixWorld(true);
+  const toW = (p, e) => { const o = new THREE.Object3D(); o.position.fromArray(p); o.quaternion.copy(eul(...e)); root.add(o); o.updateMatrixWorld(true); const wp = new THREE.Vector3(), wq = new THREE.Quaternion(); o.matrixWorld.decompose(wp, wq, new THREE.Vector3()); root.remove(o); return pose([wp.x, wp.y, wp.z], wq); };
+  const head = toW(spec.head || [0, 1.62, 0], [spec.pitch != null ? spec.pitch : -12, spec.headYaw || 0, 0]);
+  const h = createHands(scene, { quality });
+  const a = { spec, root, head, hands: h, right: null, left: null, gun: null, extra: [] };
+  const ctrl = (s) => { if (!spec[s]) return null; const r = spec[s].ray; const p = toW(r[0], r[1]); const o = new THREE.Object3D(); o.position.copy(p.position); o.quaternion.copy(p.quaternion); scene.add(o); o.updateMatrixWorld(true); return { ray: o, obj: o }; };
+  a.right = ctrl('right'); a.left = ctrl('left');
+  if (spec.gun) {
+    const G = spec.gun === 'pistol' ? pistol() : spec.gun === 'rifle' ? rifle() : pump();
+    a.right.obj.add(G.g); G.g.updateMatrixWorld(true); a.gun = G;
+  }
+  if (spec.mag) { const m = spareMag(); scene.add(m); m.position.copy(a.left.obj.position); m.quaternion.copy(a.left.obj.quaternion); if (spec.magOffset) m.position.add(new THREE.Vector3(...spec.magOffset)); m.updateMatrixWorld(true); a.extra.push(m); a.mag = m; }
+  if (spec.blade) { const g = new THREE.Object3D(); a.right.obj.add(g); }
+  h.setMode(spec.mode || 'arms');
+  h.setPose('right', spec.rightPose || 'relaxed'); h.setPose('left', spec.leftPose || 'relaxed');
+  if (spec.rightAnchor && a.gun) h.attach('right', a.gun.a[spec.rightAnchor]);
+  if (spec.leftAnchor === 'mag') h.attach('left', a.mag); else if (spec.leftAnchor && a.gun) h.attach('left', a.gun.a[spec.leftAnchor]);
+  h.setTrigger('right', spec.trigger || 0);
+  if (spec.body !== false) { // simple mannequin head + torso so the arms read against a body in third person
+    const mm = new THREE.MeshStandardMaterial({ color: 0x5a5e66, roughness: 0.8 });
+    const hs = new THREE.Mesh(new THREE.SphereGeometry(0.095, 24, 16), mm); hs.scale.set(0.82, 1, 0.95); hs.position.copy(head.position); hs.quaternion.copy(head.quaternion); hs.castShadow = true; scene.add(hs); a.extra.push(hs);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.34, 6, 16), triplanar(M.cloth(0x3c4236))); torso.scale.set(1.12, 1, 0.72); torso.castShadow = true; scene.add(torso); a.extra.push(torso); a.torso = torso;
+  }
+  if (spec.machete) { const mg = machete(); scene.add(mg); a.machete = mg; }
+  actors.push(a);
+  return a;
+}
+function inputOf(a) { if (a.wrist) return { head: a.head, left: { wrist: a.wrist.left }, right: { wrist: a.wrist.right } }; return { head: a.head, left: a.left ? { ray: a.left.obj } : null, right: a.right ? { ray: a.right.obj } : null }; }
+const _g1 = new THREE.Vector3(), _gq = new THREE.Quaternion();
+function step(dt = 1 / 60, n = 1) {
+  for (let i = 0; i < n; i++) for (const a of actors) {
+    a.hands.update(dt, inputOf(a));
+    if (a.torso) { const d = a.hands.debug; a.torso.position.copy(d.neck); a.torso.position.y -= 0.33; a.torso.position.addScaledVector(new THREE.Vector3(Math.sin(d.torsoYaw), 0, Math.cos(d.torsoYaw)), 0.03); a.torso.rotation.set(0, d.torsoYaw, 0); }
+    if (a.machete) { // the machete rides the right controller grip space (derived the same way the hands module does)
+      a.hands.getWrist('right', _g1, _gq); a.machete.position.copy(a.right.obj.position); a.machete.quaternion.copy(a.right.obj.quaternion);
+      a.machete.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(45 * Math.PI / 180, -7 * Math.PI / 180, 0))); a.machete.position.add(new THREE.Vector3(0.004, -0.016, 0.05).applyQuaternion(a.right.obj.quaternion));
+    }
+  }
+}
+function clear() {
+  for (const a of actors) { a.hands.dispose(); for (const e of a.extra) scene.remove(e); if (a.right) scene.remove(a.right.obj); if (a.left) scene.remove(a.left.obj); if (a.machete) scene.remove(a.machete); scene.remove(a.root); }
+  actors.length = 0; labels.innerHTML = '';
+}
+function label(text, pos) { const s = document.createElement('span'); s.textContent = text; s.dataset.p = JSON.stringify(pos); labels.appendChild(s); }
+function placeLabels() { for (const s of labels.children) { const p = new THREE.Vector3(...JSON.parse(s.dataset.p)).project(camera); s.style.left = `${(p.x * 0.5 + 0.5) * innerWidth}px`; s.style.top = `${(-p.y * 0.5 + 0.5) * innerHeight}px`; } }
+function lookFrom(pos, at, fov = 50) { camera.fov = fov; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); camera.position.set(...pos); camera.lookAt(...at); }
+function firstPerson(a, fov = 80) { camera.fov = fov; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); camera.position.copy(a.head.position); camera.quaternion.copy(a.head.quaternion); }
+
+// ---------------------------------------------------------------------------------------------- views
+const PISTOL_RAY = [[0.03, 1.47, -0.42], [-2, -3, 0]], RIFLE_RAY = [[0.035, 1.52, -0.25], [0, -1, 0]];
+const VIEWS = {
+  grid() { // every pose, both hands, floating on the controller pose, third person
+    const n = POSE_NAMES.length;
+    POSE_NAMES.forEach((name, i) => {
+      const x = (i % 6) * 0.30 - 0.75, y = i < 6 ? 1.58 : 1.30;
+      const a = addActor({ at: [0, 0], head: [x + 0.0, y + 0.25, 0.6], pitch: 0, body: false, mode: 'hands', rightPose: name, leftPose: name,
+        right: { ray: [[x + 0.075, y, 0], [0, 0, 0]] }, left: { ray: [[x - 0.075, y, 0], [0, 0, 0]] } });
+      a.label = name; label(name, [x, y + 0.11, 0]);
+    });
+    void n; step(1 / 30, 40);
+    lookFrom([0.55, 1.78, -1.25], [0.0, 1.42, 0.0], 50);
+  },
+  'fp-pistol'() { const a = addActor({ rightPose: 'pistol', leftPose: 'pistolSupport', gun: 'pistol', rightAnchor: 'gripMain', leftAnchor: 'gripSupport', right: { ray: PISTOL_RAY }, left: { ray: [[-0.03, 1.36, -0.36], [10, 5, 0]] }, trigger: +(q.get('trigger') || 0) }); step(1 / 30, 40); firstPerson(a); },
+  'tp-pistol'() { VIEWS['fp-pistol'](); lookFrom([0.75, 1.62, -0.85], [0.0, 1.36, -0.25], 45); },
+  'side-pistol'() { VIEWS['fp-pistol'](); lookFrom([0.50, 1.50, -0.50], [0.03, 1.46, -0.44], 30); },
+  'left-pistol'() { VIEWS['fp-pistol'](); lookFrom([-0.50, 1.48, -0.55], [0.03, 1.45, -0.44], 32); },
+  'top-pistol'() { VIEWS['fp-pistol'](); lookFrom([0.03, 1.75, -0.36], [0.03, 1.45, -0.42], 34); },
+  'under-pistol'() { VIEWS['fp-pistol'](); lookFrom([0.25, 1.15, -0.60], [0.03, 1.36, -0.40], 34); },
+  'fp-rifle'() { const a = addActor({ pitch: -5, rightPose: 'pistol', leftPose: 'foreEnd', gun: 'rifle', rightAnchor: 'gripMain', leftAnchor: 'gripSupport', right: { ray: RIFLE_RAY }, left: { ray: [[-0.06, 1.38, -0.55], [20, 10, 0]] } }); step(1 / 30, 40); firstPerson(a); },
+  'tp-rifle'() { VIEWS['fp-rifle'](); lookFrom([0.95, 1.55, -1.0], [0.0, 1.30, -0.35], 45); },
+  'side-rifle'() { VIEWS['fp-rifle'](); lookFrom([-0.75, 1.45, -0.75], [0.0, 1.50, -0.45], 40); },
+  'fp-vert'() { const a = addActor({ pitch: -5, rightPose: 'pistol', leftPose: 'vertGrip', gun: 'rifle', rightAnchor: 'gripMain', leftAnchor: 'vertGrip', right: { ray: RIFLE_RAY }, left: { ray: [[-0.05, 1.40, -0.52], [20, 10, 0]] }, trigger: 0.6 }); step(1 / 30, 40); firstPerson(a); },
+  'tp-vert'() { VIEWS['fp-vert'](); lookFrom([-0.75, 1.45, -1.0], [0.0, 1.30, -0.40], 40); },
+  'fp-pump'() { const a = addActor({ pitch: -5, rightPose: 'pistol', leftPose: 'pump', gun: 'pump', rightAnchor: 'gripMain', leftAnchor: 'gripSupport', right: { ray: RIFLE_RAY }, left: { ray: [[-0.06, 1.42, -0.60], [20, 10, 0]] } }); step(1 / 30, 40); firstPerson(a); },
+  'tp-pump'() { VIEWS['fp-pump'](); lookFrom([-0.85, 1.35, -1.05], [0.0, 1.32, -0.45], 40); },
+  'fp-mag'() { // reload: pistol held out, left hand carries a spare magazine up toward the magwell
+    const a = addActor({ pitch: -30, rightPose: 'pistol', leftPose: 'magPinch', gun: 'pistol', rightAnchor: 'gripMain', leftAnchor: 'mag', right: { ray: [[0.06, 1.36, -0.36], [20, -20, -30]] }, left: { ray: [[-0.05, 1.23, -0.34], [0, 0, 0]] }, mag: true, magOffset: [0.01, 0.03, -0.03] });
+    step(1 / 30, 40); firstPerson(a);
+  },
+  'tp-mag'() { VIEWS['fp-mag'](); lookFrom([-0.65, 1.38, -0.75], [0.0, 1.28, -0.35], 40); },
+  'fp-slide'() { const a = addActor({ pitch: -36, rightPose: 'pistol', leftPose: 'slidePinch', gun: 'pistol', rightAnchor: 'gripMain', leftAnchor: 'slideGrab', right: { ray: [[0.10, 1.30, -0.40], [10, -25, -50]] }, left: { ray: [[-0.05, 1.36, -0.36], [0, 0, 0]] } }); step(1 / 30, 40); firstPerson(a); },
+  'tp-slide'() { VIEWS['fp-slide'](); lookFrom([-0.55, 1.50, -0.85], [0.06, 1.32, -0.38], 34); },
+  'fp-blade'() { const a = addActor({ rightPose: 'blade', leftPose: 'fist', right: { ray: [[0.20, 1.40, -0.40], [30, -10, 0]] }, left: { ray: [[-0.20, 1.30, -0.30], [0, 10, 0]] }, machete: true }); step(1 / 30, 40); firstPerson(a); },
+  'tp-blade'() { VIEWS['fp-blade'](); lookFrom([0.8, 1.55, -0.9], [0.05, 1.38, -0.35], 40); },
+  'tp-hands'() { const a = addActor({ mode: 'hands', rightPose: 'pistol', leftPose: 'pistolSupport', gun: 'pistol', rightAnchor: 'gripMain', leftAnchor: 'gripSupport', right: { ray: PISTOL_RAY }, left: { ray: [[-0.03, 1.36, -0.36], [10, 5, 0]] } }); step(1 / 30, 40); void a; lookFrom([0.75, 1.62, -0.85], [0.0, 1.36, -0.25], 45); },
+  'tp-reach'() { // arms in several reach positions, side by side
+    const R = [
+      { right: [[0.25, 1.05, -0.10], [0, 0, 0]], left: [[-0.25, 1.05, -0.10], [0, 0, 0]], t: 'down at sides' },
+      { right: [[0.30, 1.62, -0.45], [0, 0, 0]], left: [[-0.30, 1.62, -0.45], [0, 0, 0]], t: 'out in front' },
+      { right: [[0.25, 2.05, -0.20], [-70, 0, 0]], left: [[-0.25, 2.05, -0.20], [-70, 0, 0]], t: 'overhead' },
+      { right: [[0.55, 1.45, 0.0], [0, -80, 0]], left: [[-0.12, 1.30, -0.30], [0, 40, 0]], t: 'right out wide' },
+      { right: [[0.05, 1.45, -0.80], [0, 0, 0]], left: [[-0.18, 1.82, 0.10], [-30, 0, 0]], t: 'over-reach / shoulder' },
+    ];
+    R.forEach((r, i) => { const a = addActor({ at: [(i - 2) * 0.95, 0], rightPose: 'relaxed', leftPose: 'fist', right: { ray: r.right }, left: { ray: r.left } }); label(r.t, [(i - 2) * 0.95, 2.15, 0]); void a; });
+    step(1 / 30, 50);
+    lookFrom([1.6, 1.75, -3.3], [0.0, 1.38, 0.0], 50);
+  },
+};
+for (const p of POSE_NAMES) VIEWS[`close-${p}`] = () => {
+  const a = addActor({ at: [0, 0], head: [0, 1.75, 0.7], pitch: 0, body: false, mode: 'hands', rightPose: p, leftPose: p, right: { ray: [[0.07, 1.5, 0], [0, 0, 0]] }, left: { ray: [[-0.07, 1.5, 0], [0, 0, 0]] }, trigger: 0 });
+  void a; step(1 / 30, 40); lookFrom([0.16, 1.60, -0.40], [0.0, 1.47, -0.06], 42);
+};
+
+VIEWS.bind = () => { // fingers up; columns: back of the hand, palm, thumb side, pinky side; right hand on top, left below
+  const rots = [[90, 0, 0], [90, 180, 0], [90, 90, 0], [90, -90, 0]], pz = q.get('pose') || 'relaxed';
+  rots.forEach((r, i) => {
+    const x = (i - 1.5) * 0.22, a = addActor({ at: [0, 0], head: [x, 0.95, 0.0], pitch: 0, body: false, mode: 'hands', rightPose: pz, leftPose: pz, right: { ray: [[0, 0, 0], [0, 0, 0]] }, left: { ray: [[0, 0, 0], [0, 0, 0]] } });
+    const rl = [r[0], r[1] === 90 ? -90 : r[1] === -90 ? 90 : r[1], r[2]]; // thumb side of the left hand faces the other way
+    a.wrist = { right: pose([x, 1.42, 0], eul(...r)), left: pose([x, 1.12, 0], eul(...rl)) };
+  });
+  step(1 / 30, 30); lookFrom([0, 1.32, 1.05], [0, 1.32, 0], 40);
+};
+function setView(name) { clear(); (VIEWS[name] || VIEWS.grid)(); render(); hud.textContent = name; return name; }
+function debugMat() { if (q.get('dbg') !== '1') return; const n = new THREE.MeshNormalMaterial(); for (const a of actors) { a.hands.meshes.hands.material = n; a.hands.meshes.arms.material = n; } }
+function render() { debugMat(); scene.updateMatrixWorld(true); renderer.render(scene, camera); placeLabels(); }
+
+// ---------------------------------------------------------------------------------------------- numeric checks
+function checks() {
+  clear();
+  const out = {};
+  // draw calls: one actor, nothing else drawn, shadows off
+  const a = addActor({ body: false, rightPose: 'pistol', leftPose: 'fist', right: { ray: PISTOL_RAY }, left: { ray: [[-0.2, 1.3, -0.3], [0, 0, 0]] } });
+  step(1 / 60, 5); lookFrom([0.8, 1.6, -0.9], [0, 1.35, -0.3], 50);
+  const shadowWas = renderer.shadowMap.enabled, vis = []; renderer.shadowMap.enabled = false;
+  scene.traverse((o) => { if (o.isMesh && o.parent !== a.hands.group) { vis.push([o, o.visible]); o.visible = false; } });
+  const calls = (mode) => { a.hands.setMode(mode); renderer.info.reset(); renderer.info.autoReset = false; renderer.render(scene, camera); renderer.info.autoReset = true; return renderer.info.render.calls; };
+  out.callsArms = calls('arms'); out.callsHands = calls('hands'); a.hands.setMode('arms');
+  for (const [o, v] of vis) o.visible = v; renderer.shadowMap.enabled = shadowWas;
+  out.triangles = { hands: a.hands.meshes.hands.geometry.index.count / 3, arms: a.hands.meshes.arms.geometry.index.count / 3 };
+  out.attributes = Object.keys(a.hands.meshes.hands.geometry.attributes).length + 0;
+
+  // IK: sweep the right hand over a box around the shoulder (dt = 0 freezes the torso / fades so the sweep is pure IK)
+  const h = a.hands, d = h.debug, ray = a.right.obj, L = ARMS.upperLen + ARMS.foreLen, soft = ARMS.soft;
+  const R = new THREE.Vector3(Math.cos(d.torsoYaw), 0, -Math.sin(d.torsoYaw)), F = new THREE.Vector3(-Math.sin(d.torsoYaw), 0, -Math.cos(d.torsoYaw));
+  let maxErr = 0, nReach = 0, inv = 0, n = 0;
+  for (let ix = -6; ix <= 6; ix++) for (let iy = -8; iy <= 8; iy++) for (let iz = -10; iz <= 4; iz++) {
+    ray.position.set(0.18 + ix * 0.05, 1.35 + iy * 0.06, -0.15 + iz * 0.05); ray.updateMatrixWorld(true);
+    h.update(0, inputOf(a)); n++;
+    const S = d.shoulder[1], W = d.wrist[1], dist = S.distanceTo(W);
+    // reachable (outside the IK soft band): the forearm must end on the wrist
+    if (dist < L * (1 - soft) && dist > 0.1) { nReach++; maxErr = Math.max(maxErr, d.reachErr[1]); }
+    // anatomically inverted elbow: pointing up AND in toward the body's midline
+    const b = d.bend[1]; if (b.y > 0.35 && b.dot(R) < -0.2) inv++;
+  }
+  // continuity: 1 cm steps along straight lines through the normal workspace; the elbow may not jump
+  const lines = [[[0.45, 1.0, 0.05], [-0.25, 1.75, -0.65]], [[0.0, 0.95, -0.6], [0.5, 1.9, 0.0]], [[0.6, 1.4, -0.5], [-0.3, 1.4, -0.3]], [[0.2, 0.9, 0.1], [0.2, 2.0, -0.4]], [[-0.3, 1.2, -0.5], [0.5, 1.6, 0.05]]];
+  let maxStep = 0, steps = 0, flips = 0; const prevE = new THREE.Vector3(), prevB = new THREE.Vector3();
+  for (const [p0, p1] of lines) {
+    const A0 = new THREE.Vector3(...p0), A1 = new THREE.Vector3(...p1), len = A0.distanceTo(A1), N = Math.ceil(len / 0.01);
+    for (let k = 0; k <= N; k++) {
+      ray.position.lerpVectors(A0, A1, k / N); ray.updateMatrixWorld(true); h.update(0, inputOf(a));
+      const S = d.shoulder[1], W = d.wrist[1], E = d.elbow[1], dist = S.distanceTo(W), behind = -W.clone().sub(S).dot(F);
+      const normal = dist > 0.25 * L && dist < 0.97 * L && behind < 0.05;
+      if (k > 0 && normal) { const st = E.distanceTo(prevE); maxStep = Math.max(maxStep, st); steps++; if (d.bend[1].dot(prevB) < 0.5) flips++; }
+      prevE.copy(E); prevB.copy(d.bend[1]);
+    }
+  }
+  out.ik = { samples: n, reachable: nReach, maxErrMm: maxErr * 1000, inverted: inv, lineSteps: steps, maxElbowStepCm: maxStep * 100, bendFlips: flips };
+
+  // zones: centres and near-edge points classify as themselves; far points are null
+  ray.position.set(0.18, 1.35, -0.35); ray.updateMatrixWorld(true); h.update(1 / 60, inputOf(a));
+  let zoneOk = 0, zoneBad = [];
+  h.zones.centres.forEach((c, i) => {
+    const nm = h.zones.names[i], r = h.zones.radii[i];
+    for (const dir of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1]]) {
+      const p = c.clone().add(new THREE.Vector3(...dir).multiplyScalar(r * 0.45)); const got = h.zoneAt(p);
+      if (got === nm) zoneOk++; else zoneBad.push(`${nm}@${dir}: ${got}`);
+    }
+  });
+  const far = [new THREE.Vector3(0, 3, 0), d.neck.clone().add(new THREE.Vector3(0, 0, -0.8)), d.neck.clone().add(new THREE.Vector3(0, -1.4, 0))].map((p) => h.zoneAt(p));
+  out.zones = { ok: zoneOk, bad: zoneBad, far, centres: h.zones.centres.map((c) => c.toArray().map((v) => +v.toFixed(3))) };
+
+  // push-out: random planes (walls, floor, a plank), random moving point clouds; after every call no point is behind a plane
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const planes = [
+    { centre: new THREE.Vector3(1.0, 1.2, 0), normal: new THREE.Vector3(-1, 0, 0), halfW: 2, halfH: 1.2 },
+    { centre: new THREE.Vector3(0, 1.2, -1.2), normal: new THREE.Vector3(0, 0, 1), halfW: 2, halfH: 1.2 },
+    { centre: new THREE.Vector3(0, 0, 0), normal: new THREE.Vector3(0, 1, 0), halfW: 3, halfH: 3 },
+    { centre: new THREE.Vector3(-0.8, 1.0, -0.4), normal: new THREE.Vector3(0.6, 0, 0.8).normalize(), halfW: 0.5, halfH: 0.06 }, // a plank
+  ];
+  const pts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], moved = pts.map(() => new THREE.Vector3());
+  const corr = new THREE.Vector3(); let worst = Infinity, behind = 0, calls2 = 0, maxCStep = 0, prevC = new THREE.Vector3();
+  const base = new THREE.Vector3(), vel = new THREE.Vector3();
+  for (let trial = 0; trial < 40; trial++) {
+    base.set(rnd() * 2.4 - 1.2, rnd() * 1.6 + 0.1, rnd() * 2.0 - 1.4); vel.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.05); corr.set(0, 0, 0);
+    const offs = pts.map(() => new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.5));
+    for (let f = 0; f < 60; f++) {
+      base.add(vel);
+      for (let k = 0; k < pts.length; k++) pts[k].copy(base).add(offs[k]);
+      prevC.copy(corr); h.pushOut(pts, planes, corr); calls2++;
+      if (f > 0) maxCStep = Math.max(maxCStep, corr.distanceTo(prevC));
+      for (let k = 0; k < pts.length; k++) {
+        moved[k].copy(pts[k]).add(corr);
+        for (const pl of planes) {
+          const rel = pts[k].clone().sub(pl.centre), d0 = rel.dot(pl.normal); if (d0 < -PUSH.depth) continue;
+          const r2 = moved[k].clone().sub(pl.centre), ax = Math.abs(pl.normal.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0).cross(pl.normal).normalize(), ay = pl.normal.clone().cross(ax);
+          if (Math.abs(r2.dot(ax)) > pl.halfW + PUSH.edge || Math.abs(r2.dot(ay)) > pl.halfH + PUSH.edge) continue;
+          const dd = r2.dot(pl.normal); worst = Math.min(worst, dd); if (dd < PUSH.margin - 1e-4) behind++;
+        }
+      }
+    }
+  }
+  out.push = { calls: calls2, pointsBehind: behind, worstClearanceMm: worst * 1000, marginMm: PUSH.margin * 1000, maxCorrectionStepCm: maxCStep * 100 };
+
+  // allocation: hot loop of update + zoneAt + pushOut; count objects created through common constructors (instrumented)
+  const counters = { v: 0 }; const V3 = THREE.Vector3.prototype, origClone = V3.clone; V3.clone = function () { counters.v++; return origClone.call(this); };
+  const t0 = performance.now(); for (let i = 0; i < 600; i++) { h.update(1 / 72, inputOf(a)); h.zoneAt(ray.position); h.pushOut(pts, planes, corr); } const ms = (performance.now() - t0) / 600;
+  V3.clone = origClone;
+  out.hot = { vectorClones: counters.v, msPerFrame: +ms.toFixed(3) };
+  clear();
+  return out;
+}
+
+// hot-loop hook for the allocation profiler in hands.verify.mjs: two hands with arms, attached + free, trigger moving, planes
+let hotA = null; const hotPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], hotCorr = new THREE.Vector3();
+const hotPlanes = [{ centre: new THREE.Vector3(0.3, 1.3, -0.3), normal: new THREE.Vector3(-1, 0, 0), halfW: 1, halfH: 1 }, { centre: new THREE.Vector3(0, 0, 0), normal: new THREE.Vector3(0, 1, 0), halfW: 3, halfH: 3 }];
+function hotSetup() { clear(); hotA = addActor({ body: false, rightPose: 'pistol', leftPose: 'pistolSupport', gun: 'pistol', rightAnchor: 'gripMain', right: { ray: PISTOL_RAY }, left: { ray: [[-0.03, 1.36, -0.36], [10, 5, 0]] } }); step(1 / 72, 30); }
+function hot(n) {
+  const a = hotA, h = a.hands, inp = inputOf(a); inp.planes = hotPlanes;
+  for (let i = 0; i < n; i++) {
+    a.right.obj.position.x = 0.03 + Math.sin(i * 0.05) * 0.2; a.right.obj.updateMatrixWorld(); a.left.obj.position.y = 1.3 + Math.sin(i * 0.03) * 0.3;
+    h.setTrigger('right', (i % 90) / 90); if (i % 200 === 0) h.setPose('left', i % 400 ? 'fist' : 'relaxed', 0.8);
+    h.update(1 / 72, inp); hotPts[0].copy(a.right.obj.position); hotPts[1].set(0.29 + (i % 7) * 0.01, 1.3, -0.3); h.pushOut(hotPts, hotPlanes, hotCorr); h.zoneAt(hotPts[0]);
+  }
+}
+function trigger(v) { for (const a of actors) a.hands.setTrigger('right', v); step(1 / 30, 25); render(); }
+window.__h = { ready: true, setView, render, checks, trigger, hotSetup, hot, actors, POSE_NAMES, ZONE_NAMES, renderer, scene, camera, step };
+setView(q.get('view') || 'grid');
+</script>
+</body>
+</html>

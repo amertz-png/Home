@@ -8,7 +8,7 @@
 // Layout: HANDLING_CLASSES holds the defaults per handling class; HANDLING maps every weapon id (all 21 in
 // data/weapons.js) to { class, ...overrides }. An override block is merged field by field over its class, so
 // { recoil: { rise: 9 } } changes only the rise. The tune page (zombies/tune.html) rewrites only the block between the
-// <weapons> markers when it exports.
+// weapons markers below when it exports.
 
 // ------------------------------------------------------------------------------------------------ global constants
 export const HANDLING_GLOBAL = {

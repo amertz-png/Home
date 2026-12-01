@@ -189,7 +189,7 @@ test('interrupted reloads (weapon switch) leave a consistent state and conserve 
     }
   }
   // the pistol's infinite reserve survives everything
-  const { r, it } = mk('pistol'); fireAll(r, it); RL.startAssisted(r, it); RL.step(r, it, 0.1); RL.abort(r, it); assert.equal(it.reserve, Infinity); runAssisted(r, it); assert.equal(RL.loaded(it), 13);
+  const { r, it } = mk('pistol'); fireAll(r, it); RL.startAssisted(r, it); RL.step(r, it, 0.1); RL.abort(r, it); assert.equal(it.reserve, Infinity); runAssisted(r, it); assert.equal(RL.loaded(it), 12);
 });
 
 test('moving parts follow the state', () => {

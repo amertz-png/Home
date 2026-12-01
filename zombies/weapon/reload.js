@@ -320,7 +320,7 @@ export function step(r, it, dt) {
     if (!r.cycleBack && r.cycleT <= p.cycleTime * 0.5) { r.cycleBack = true; r.slideBack = true; emit(r, r.k.ev.back); }
     if (r.cycleT <= 0) { r.cycleT = 0; r.cycleBack = false; r.slideBack = false; chamberFromMag(r, it); emit(r, r.k.ev.fwd); }
   }
-  if (r.assist) { r.stepT += dt; let n = 0; while (r.assist && r.stepT >= r.stepLen && n++ < 16) { r.stepT -= r.stepLen; finishStep(r, it); } }
+  if (r.assist) { r.stepT += dt; let n = 0; while (r.assist && r.stepT >= r.stepLen && n++ < 16) { const carry = r.stepT - r.stepLen; finishStep(r, it); r.stepT = carry; } }
   animateParts(r, it, dt);
 }
 

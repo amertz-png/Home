@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weapon Tuning Inspector</title>
+<style>
+  :root { --bg: #0e1013; --panel: #161a1f; --panel2: #1c2128; --line: #2a313a; --text: #dde3ea; --dim: #8b96a3; --accent: #ffb547; --mod: #ff7a59;
+    --one: #ff8a5c; --two: #5cc8ff; --sh: #9be37a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.35 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: 0.02em; }
+  header .sub { color: var(--dim); }
+  header .sp { flex: 1; }
+  button, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #1a1205; border-color: var(--accent); font-weight: 600; }
+  main { display: grid; grid-template-columns: 190px minmax(330px, 1fr) minmax(420px, 1.25fr); gap: 0; min-height: calc(100vh - 47px); }
+  #list { border-right: 1px solid var(--line); padding: 8px 0; overflow: auto; max-height: calc(100vh - 47px); position: sticky; top: 47px; }
+  #list .cls { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; padding: 10px 14px 4px; }
+  #list a { display: flex; align-items: center; gap: 6px; padding: 4px 14px; color: var(--text); text-decoration: none; cursor: pointer; }
+  #list a:hover { background: var(--panel2); }
+  #list a.on { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+  #list a .dot { width: 6px; height: 6px; border-radius: 3px; background: transparent; margin-left: auto; }
+  #list a.mod .dot { background: var(--mod); }
+  #editor { padding: 10px 14px 40px; border-right: 1px solid var(--line); overflow: auto; max-height: calc(100vh - 47px); }
+  #editor h2 { font-size: 16px; margin: 4px 0 2px; }
+  #editor .meta { color: var(--dim); margin-bottom: 8px; }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+  summary { padding: 7px 10px; cursor: pointer; font-weight: 600; user-select: none; }
+  .rows { padding: 2px 10px 8px; }
+  .row { display: grid; grid-template-columns: 112px 1fr 74px 16px; align-items: center; gap: 8px; padding: 2px 0; }
+  .row label { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.ov label { color: var(--mod); }
+  .row input[type=range] { width: 100%; accent-color: var(--accent); }
+  .row input[type=number], .row select { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; font: inherit; }
+  .row .rst { color: var(--dim); cursor: pointer; visibility: hidden; text-align: center; }
+  .row.ov .rst { visibility: visible; }
+  .row.vec { grid-template-columns: 112px 1fr 16px; }
+  .row.vec .v3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .row.vec .v2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .row.vec input { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; font: inherit; }
+  #view { padding: 12px 14px; }
+  #plotWrap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  #plot { width: 100%; height: 470px; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 6px 4px 2px; color: var(--dim); }
+  .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+  .chk { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+  table.stats { width: 100%; border-collapse: collapse; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  table.stats th, table.stats td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  table.stats th:first-child, table.stats td:first-child { text-align: left; color: var(--dim); }
+  .note { color: var(--dim); margin-top: 10px; }
+  #export { display: none; margin-top: 12px; }
+  #export textarea { width: 100%; height: 300px; background: #0a0c0f; color: #cfe3ff; border: 1px solid var(--line); border-radius: 6px; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; padding: 8px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 170px 1fr; } #view { grid-column: 1 / -1; order: -1; } #list, #editor { max-height: none; position: static; } }
+  @media (max-width: 640px) { main { grid-template-columns: 1fr; } header .sub { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Weapon Tuning Inspector</h1><span class="sub">recoil · weight · haptics · reload — live from weapon/handling.js</span>
+  <span class="sp"></span>
+  <button id="revert">Revert weapon</button>
+  <button id="exportBtn" class="primary">Export</button>
+</header>
+<main>
+  <nav id="list"></nav>
+  <section id="editor"></section>
+  <section id="view">
+    <div id="plotWrap">
+      <canvas id="plot"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--one)"></i>one hand</span><span><i style="background:var(--two)"></i>two hands</span><span><i style="background:var(--sh)"></i>shouldered</span>
+        <span class="chk"><input type="checkbox" id="cPitch" checked>pitch (solid, deg)</span>
+        <span class="chk"><input type="checkbox" id="cYaw" checked>yaw (dashed, deg)</span>
+        <span class="chk"><input type="checkbox" id="cKick">kick (dotted, mm)</span>
+        <button id="reseed" title="new random pattern">Reseed</button>
+      </div>
+    </div>
+    <table class="stats" id="stats"></table>
+    <div class="note" id="reloadInfo"></div>
+    <div id="export"><p class="note">Paste this over <code>zombies/data/handling.js</code> (only the block between the &lt;weapons&gt; markers changed).</p><textarea id="exportText" spellcheck="false"></textarea><p><button id="copyBtn">Copy</button></p></div>
+  </section>
+</main>
+<script type="module" src="./tune.js?v=3"></script>
+</body>
+</html>

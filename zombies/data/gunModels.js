@@ -9,14 +9,20 @@
 //                 unit (t, gun-space metres) and/or a rotation per unit (axis + ang radians), optional `follow`
 //                 (take the larger of two state keys) and `lock` (value held while state.slideLocked)
 // GUN_MODELS[id]  per weapon: bore height, colours, a few main dimensions the recipe reads, anchors, motion overrides,
-//                 spare (which part the reload hand carries), glow colour of the energy elements, glb (fitting hints).
+//                 spare (which part the reload hand carries), spareSeat (the part the seated spare rides, default the
+//                 spare part's parent), glow colour of the energy elements, glbLength (optional glTF fit length).
 //
 // Anchors: [x, y, z] gun space, optional rot [x, y, z] (radians, XYZ Euler) and part (the moving part the anchor rides
 // on). null = the gun has no such point. Every gun has every key so callers can test for null.
 
 export const GUN_COMMON = {
   crease: 38,               // degrees: faces meeting at a sharper angle keep a hard edge (bevels catch a highlight line)
-  wearGain: 2.5,            // computeEdgeWear gain for bevelled pieces (tiny raw boxes use their own lower gain)
+  edgeWear: { metal: 0.6, steel: 0.6, brass: 0.62, poly: 0.55, grip: 0.4, wood: 0, glow: 0 },   // wear on chamfers/bevels per material
+  flatWear: 0.5,            // tiny raw boxes (serrations, teeth): constant wear level x edgeWear
+  bareWear: { metal: 1, steel: 1, brass: 1, poly: 0, grip: 0, wood: 0 },   // 1 = worn areas show the bare material, not the tint
+  triScale: { metal: 30, steel: 26, poly: 26, grip: 20, wood: 11, brass: 30 },   // triplanar repeats per metre on the guns
+  albedoMax: { metal: 0.056, steel: 0.07 },   // linear albedo ceiling for the metal texture (flattens its baked wear blotches)
+  flatten: { metal: [0.5, 0.85, 0.9, 0.92], steel: [0.36, 0.7, 0.95, 0.85], poly: [0.62, 0.4, 0, 0] },   // [roughness, amount, metalness, amount]: evens out the texture's wear spots (edge wear kept)
   glowIdle: 0.16,           // energy elements at state.glow 0: dim coloured glass, not black
   glowGain: 1.05,           // energy elements at full glow (toneMapped false: 1 = full colour)
   heatColor: [1.0, 0.22, 0.03], heatGain: 2.2,          // barrel glow: colour * (uHeat * vertexHeat)^2 * gain ...
@@ -26,12 +32,12 @@ export const GUN_COMMON = {
   // etch: emissive circuitry etched into every surface, pulsing along the barrel; glowTint: energy elements recoloured.
   tiers: [
     null,
-    { finish: 0.85, finA: [0.32, 0.20, 0.08], finB: [0.10, 0.16, 0.42], etch: 0.55, etchColor: [1.0, 0.55, 0.12], pulse: 3.0, etchScale: 210, glowTint: 0xffa040, glowTintMix: 0.7 },
-    { finish: 0.9, finA: [0.10, 0.05, 0.16], finB: [0.28, 0.06, 0.24], etch: 1.25, etchColor: [1.0, 0.18, 0.78], pulse: 5.0, etchScale: 260, glowTint: 0xff4fd8, glowTintMix: 0.8 },
+    { finish: 0.85, finA: [0.32, 0.20, 0.08], finB: [0.10, 0.16, 0.42], etch: 0.45, etchColor: [1.0, 0.55, 0.12], pulse: 3.0, etchScale: 330, glowTint: 0xffa040, glowTintMix: 0.7 },
+    { finish: 0.9, finA: [0.10, 0.05, 0.16], finB: [0.28, 0.06, 0.24], etch: 0.9, etchColor: [1.0, 0.18, 0.78], pulse: 5.0, etchScale: 360, glowTint: 0xff4fd8, glowTintMix: 0.8 },
   ],
   displayRough: { metal: 0.85, steel: 0.6, poly: 1.0, grip: 1.15, wood: 0.95, brass: 0.6, glow: 1.0 },
   displayMetal: { metal: 0.9, steel: 0.95, poly: 0, grip: 0, wood: 0, brass: 1, glow: 0 },
-  displayColor: { metal: 0x6a6e75, steel: 0x9aa0a8, brass: 0xc09048, wood: 0x6a3f22 },  // replaces the texture colour on the baked display gun
+  displayColor: { metal: 0x3d4043, steel: 0x464d59, brass: 0xd0aa58, wood: 0x6a3f22 },  // base albedo of each texture set: the baked display gun multiplies the piece colour by it
 };
 
 export const PART_MOTION = {
@@ -63,7 +69,7 @@ const BLK = 0x1e1f22, GRP = 0x232427, STEEL = 0xffffff, DARK = 0x8c8c8c;
 
 export const GUN_MODELS = {
   pistol: {
-    bore: 0.031, colors: { slide: 0xb4b8be, frame: BLK, grip: GRP, tritium: 0x7dff8a },
+    bore: 0.031, colors: { slide: [0.95, 0.95, 1.0], frame: BLK, grip: GRP, tritium: 0x7dff8a },
     dims: { slideLen: 0.19 },
     spare: 'mag', glow: 0x7dff8a,
     anchors: {
@@ -75,9 +81,9 @@ export const GUN_MODELS = {
     motion: { mag: { t: [0, -0.13, 0.039] }, hammer: { follow: 'slide' } },
   },
   revolver: {
-    bore: 0.042, colors: { steel: 0xe4e6e9, wood: 0xffffff, sight: 0xd0361c },
+    bore: 0.042, colors: { steel: [7.6, 6.6, 5.0], wood: 0xffffff, sight: 0xd0361c },
     dims: { barrelEnd: 0.209, cylAxis: 0.0285 },
-    spare: 'spare', glow: 0x7dff8a,
+    spare: 'spare', spareSeat: 'cylinder', glow: 0x7dff8a,
     anchors: {
       muzzle: [0, 0.042, -0.210], eject: [-0.03, 0.03, -0.03], gripMain: { pos: [0, -0.045, 0.040], rot: [-0.34, 0, 0] },
       gripSupport: { pos: [-0.02, -0.058, 0.044], rot: [-0.34, 0, 0] }, magwell: [0, 0.0285, 0.0],
@@ -89,7 +95,7 @@ export const GUN_MODELS = {
   sawed: {
     bore: 0.036, colors: { receiver: 0xd9d4cc, wood: 0xffffff, hull: 0x9a2418 },
     dims: { barrelEnd: 0.33 },
-    spare: 'spare', glow: 0x7dff8a,
+    spare: 'spare', spareSeat: 'barrels', glow: 0x7dff8a,
     anchors: {
       muzzle: [0, 0.036, -0.332], eject: [0, 0.04, -0.06], gripMain: { pos: [0, -0.046, 0.042], rot: [-0.42, 0, 0] },
       gripSupport: { pos: [0, 0.012, -0.135], part: 'barrels' }, magwell: [0, 0.036, -0.064],
@@ -111,7 +117,7 @@ export const GUN_MODELS = {
     motion: { mag: { t: [0, -0.13, -0.022] }, charge: { t: [0, 0, 0.085] }, bolt: { t: [0, 0, 0.05] } },
   },
   nailer: {
-    bore: 0.034, colors: { body: 0xd8a414, cap: BLK, grip: 0x2a2b2e, channel: 0xc9ccd0, nails: 0xd6d6d6 },
+    bore: 0.034, colors: { body: 0xd8a414, cap: BLK, grip: 0x2a2b2e, channel: [2.0, 2.0, 2.1], nails: [5.0, 4.6, 4.0] },
     dims: {},
     spare: 'mag', glow: 0x7dff8a,
     anchors: {
@@ -135,26 +141,26 @@ export const GUN_MODELS = {
     motion: { bolt: { key: 'pump', follow: null, t: [0, 0, 0.085] } },
   },
   dmr: {
-    bore: 0.034, colors: { receiver: 0xc4b08a, furniture: 0x9b8a66, grip: 0x8f7f5d, mag: 0x3c3d40, lens: 0x0c1a2c },
+    bore: 0.034, colors: { receiver: [2.6, 2.2, 1.6], furniture: 0x9b8a66, grip: 0x8f7f5d, mag: 0x3c3d40, lens: 0x0c1a2c },
     dims: { barrelEnd: 0.665, stockEnd: 0.34 },
     spare: 'mag', glow: 0x7dff8a,
     anchors: {
       muzzle: [0, 0.034, -0.668], eject: [0.019, 0.038, -0.035], gripMain: { pos: [0, -0.046, 0.030], rot: [-0.40, 0, 0] },
       gripSupport: { pos: [0, 0.010, -0.250] }, magwell: [0, -0.030, -0.052],
       slideGrab: null, boltGrab: { pos: [0, 0.052, 0.090], part: 'charge' }, stockEnd: [0, 0.010, 0.345],
-      sightRear: [0, 0.092, 0.07], sightFront: [0, 0.092, -0.25], lightMount: [0.026, 0.034, -0.36], bladeBase: null, bladeTip: null,
+      sightRear: [0, 0.092, 0.09], sightFront: [0, 0.092, -0.238], lightMount: [0.026, 0.034, -0.36], bladeBase: null, bladeTip: null,
     },
     motion: {},
   },
   ar: {
-    bore: 0.034, colors: { receiver: 0x6a6d72, furniture: BLK, grip: GRP, mag: 0x8a7a58, dot: 0xff2a1a, lens: 0x0c1a2c },
+    bore: 0.034, colors: { receiver: [1.7, 1.7, 1.8], furniture: BLK, grip: GRP, mag: 0x8a7a58, dot: 0xff2a1a, lens: 0x0c1a2c },
     dims: { barrelEnd: 0.53, stockEnd: 0.30 },
     spare: 'mag', glow: 0xff2a1a,
     anchors: {
       muzzle: [0, 0.034, -0.532], eject: [0.019, 0.038, -0.035], gripMain: { pos: [0, -0.046, 0.030], rot: [-0.40, 0, 0] },
       gripSupport: { pos: [0, 0.008, -0.230] }, magwell: [0, -0.030, -0.052],
       slideGrab: null, boltGrab: { pos: [0, 0.052, 0.090], part: 'charge' }, stockEnd: [0, 0.006, 0.305],
-      sightRear: [0, 0.088, 0.03], sightFront: [0, 0.088, -0.09], lightMount: [0.028, 0.034, -0.27], bladeBase: null, bladeTip: null,
+      sightRear: [0, 0.072, 0.016], sightFront: [0, 0.072, -0.046], lightMount: [0.028, 0.034, -0.27], bladeBase: null, bladeTip: null,
     },
     motion: {},
   },
@@ -173,7 +179,7 @@ export const GUN_MODELS = {
   gl: {
     bore: 0.052, colors: { frame: 0x3c3f36, metal: 0xffffff, poly: 0x4b5038, grip: GRP, round: 0x6d6a3a },
     dims: { barrelEnd: 0.40, cylAxis: 0.014 },
-    spare: 'spare', glow: 0x7dff8a,
+    spare: 'spare', spareSeat: 'cylinder', glow: 0x7dff8a,
     anchors: {
       muzzle: [0, 0.052, -0.402], eject: null, gripMain: { pos: [0, -0.050, 0.034], rot: [-0.30, 0, 0] },
       gripSupport: { pos: [0, -0.050, -0.280], rot: [0.1, 0, 0] }, magwell: [0, 0.014, -0.005],
@@ -207,7 +213,7 @@ export const GUN_MODELS = {
     motion: { mag: { t: [0, -0.12, 0] } },
   },
   machete: {
-    bore: 0, colors: { blade: 0xffffff, handle: 0x2a2b2e, rivet: 0xffffff },
+    bore: 0, colors: { blade: [3.0, 2.8, 2.4], handle: 0x2a2b2e, rivet: 0xffffff },
     dims: { bladeLen: 0.46 },
     spare: null, glow: 0x7dff8a,
     anchors: {
@@ -241,7 +247,7 @@ export const GUN_MODELS = {
     motion: { cell: { t: [0, -0.11, 0.0] }, vent: { axis: [0, 0, 1], ang: 1.0 }, vent2: { axis: [0, 0, 1], ang: -1.0 } },
   },
   lance: {
-    bore: 0.040, colors: { shell: 0xb9bcb8, dark: 0x2c2f35, metal: 0xffffff, coil: 0xc07038, grip: GRP },
+    bore: 0.040, colors: { shell: 0x4c5258, dark: 0x25282d, metal: 0xffffff, coil: 0xc07038, grip: GRP },
     dims: { barrelEnd: 0.66 },
     spare: 'cell', glow: 0xff4fd8,
     anchors: {
@@ -265,12 +271,12 @@ export const GUN_MODELS = {
     motion: { vent: { t: [0, 0, -0.010], ang: 0 } },
   },
   cryo: {
-    bore: 0.040, colors: { shell: 0xc8ccd0, dark: 0x2c3036, metal: 0xffffff, grip: GRP, hose: 0x1d2a33, frost: 0x9fe6ff },
+    bore: 0.040, colors: { shell: 0x6b7176, dark: 0x2c3036, metal: 0xffffff, grip: GRP, hose: 0x1d2a33, frost: 0x9fe6ff },
     dims: { nozzleEnd: 0.40 },
     spare: 'cell', glow: 0x8fe9ff,
     anchors: {
       muzzle: [0, 0.040, -0.405], eject: null, gripMain: { pos: [0, -0.050, 0.034], rot: [-0.30, 0, 0] },
-      gripSupport: { pos: [0, -0.056, -0.200], rot: [0.12, 0, 0] }, magwell: [0, 0.104, -0.02],
+      gripSupport: { pos: [0, -0.056, -0.200], rot: [0.12, 0, 0] }, magwell: [0, 0.104, 0.10],
       slideGrab: null, boltGrab: null, stockEnd: null,
       sightRear: [0, 0.150, 0.05], sightFront: [0, 0.150, -0.08], lightMount: [0.04, 0.040, -0.24], bladeBase: null, bladeTip: null,
     },
@@ -294,7 +300,7 @@ export const GUN_MODELS = {
     spare: 'cell', glow: 0xffb13a,
     anchors: {
       muzzle: [0, 0.044, -0.345], eject: null, gripMain: { pos: [0, -0.050, 0.034], rot: [-0.30, 0, 0] },
-      gripSupport: { pos: [-0.075, 0.044, -0.150], rot: [0, 0, 1.4] }, magwell: [0, -0.012, -0.065],
+      gripSupport: { pos: [-0.112, 0.050, -0.205], rot: [0, 0, 1.4] }, magwell: [0, -0.012, -0.065],
       slideGrab: null, boltGrab: null, stockEnd: null,
       sightRear: [0, 0.092, 0.03], sightFront: [0, 0.092, -0.12], lightMount: [0.075, 0.044, -0.20], bladeBase: null, bladeTip: null,
     },
