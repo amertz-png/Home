@@ -78,7 +78,8 @@ const buy = await ev(() => {
   z.interact(st('w', 'pump'), h); z.interact(st('w', 'ar'), h); z.interact(st('w', 'revolver'), h); r.bag = G.inv.map((i) => z.WEAPONS[i.wi].id);
   const before = G.points; z.interact(st('bench'), h); z.interact(st('bench'), h); z.interact(st('bench'), h); r.bench = { spent: before - G.points, tier: G.inv[h.slot].tier, mag: G.inv[h.slot].ammo };
   G.points = 50000; for (const id of ['iron', 'hands', 'overdrive', 'wind', 'pockets']) z.interact(st('perk', id), h); r.perks = Object.keys(G.perks); r.hp = G.maxHp;
-  G.points = 5000; z.interact(st('crate'), h); r.crateBusy = st('crate').busy > 0; z.ctx.off('purchase', cb); r.bought = bought;
+  // the roll is random: pin the result to a gun not in the bag (a Plasma Edge would replace the machete, not add a gun)
+  G.points = 5000; z.interact(st('crate'), h); r.crateBusy = st('crate').busy > 0; st('crate').result = z.WI.dmr; z.ctx.off('purchase', cb); r.bought = bought;
   return r;
 });
 await until(() => window.__z.R.stations.find((s) => s.kind === 'crate').busy <= 0); // the crate takes 2.4 s of game time

@@ -46,9 +46,16 @@ const HINTS = {
 };
 
 export function createWeaponRig(scene) {
-  const hands3d = createHands(scene, { quality: ctx.quality });
-  hands3d.setMode(ctx.settings.arms);
-  ctx.on('settingsChanged', (k) => { if (k === 'arms') hands3d.setMode(ctx.settings.arms); });
+  // Hand detail follows the quality tier chosen in the menu / at session start (never a governor step mid-wave: a rebuild
+  // compiles the glove material again).
+  let hands3d = null, handsLow = null;
+  function makeHands() {
+    const low = ctx.quality.name === 'low'; if (hands3d && low === handsLow) return;
+    if (hands3d) hands3d.dispose(); handsLow = low; hands3d = createHands(scene, { quality: ctx.quality }); hands3d.setMode(ctx.settings.arms);
+  }
+  makeHands();
+  ctx.on('settingsChanged', (k) => { if (k === 'arms') hands3d.setMode(ctx.settings.arms); if (k === 'quality') makeHands(); });
+  ctx.on('sessionStart', makeHands);
 
   const handInput = { head: { position: V(), quaternion: Q() }, left: null, right: null, planes: null };
   const planes = [];            // push-out planes: room panels + floor (from ctx.R.pushPlanes) + live planks (rebuilt per frame)
@@ -132,7 +139,8 @@ export function createWeaponRig(scene) {
     if (!geo.boundingBox) geo.computeBoundingBox();
     const bb = geo.boundingBox, len = bb.max.z - bb.min.z, s = Math.min(1.15, 0.58 / len);
     mesh.scale.setScalar(s); mesh.position.set(-(bb.min.x + bb.max.x) / 2 * s, -(bb.min.y + bb.max.y) / 2 * s, -(bb.min.z + bb.max.z) / 2 * s);
-    g = new THREE.Group(); g.add(mesh); g.rotation.y = -Math.PI / 2; // lies flat along the wall, muzzle to the right
+    const lay = new THREE.Group(); lay.rotation.y = -Math.PI / 2; lay.add(mesh); // lies flat along the wall, muzzle to the right
+    g = new THREE.Group(); g.add(lay);                                              // the station sways g itself
     g.userData.shared = [geo, mesh.material]; displayCache.set(wi, g); return g;
   }
 
@@ -177,7 +185,8 @@ export function createWeaponRig(scene) {
         if (!o.squeeze || !live(o) || !g || !g.gun || o.supporting !== g || !isEmpty(o)) letGo(o); else o.gripUsed = true;
       } else if (o.squeezeDown && live(o) && isEmpty(o) && g && g.gun && isGun(itemOf(g)) && g.gun.userData.anchors.gripSupport) {
         g.gun.userData.anchors.gripSupport.getWorldPosition(_v);
-        if (_v.distanceTo(o.palm) < REACH.grab) {
+        const ra = g.rl.p ? rackAnchor(g) : null, dRack = ra ? ra.getWorldPosition(_v2).distanceTo(o.palm) : Infinity, dSup = _v.distanceTo(o.palm);
+        if (dSup < REACH.grab && !(dRack < REACH.slide && dRack < dSup)) { // the slide wins when the palm is nearer to it
           o.supporting = g; g.twoHand = true; o.gripUsed = true; o.squeezeDown = false;
           g.gun.updateMatrixWorld(true); o.pumpZ0 = gunLocalZ(g, o.palm); o.pumpDisp = 0; rumble(o, 0.35, 20);
         }
@@ -235,7 +244,7 @@ export function createWeaponRig(scene) {
     if (k.open) return r.isOpen && (r.empty > 0 || (p.loader && it.ammo === 0));
     return it.ammo < RL.magOf(it) && r.cycleT <= 0;
   }
-  function rackAnchor(g) { const A = g.gun.userData.anchors, r = g.rl; if (!r.p || !r.p.chamber || !r.k.action) return null; return A.slideGrab || (r.k.action === 'pump' ? A.boltGrab : A.boltGrab); }
+  function rackAnchor(g) { const A = g.gun.userData.anchors, r = g.rl; if (!r.p || !r.p.chamber || !r.k.action) return null; return A.slideGrab || A.boltGrab; }
   function inBelt(p) { const z = hands3d.zoneAt(p); return z === 'beltL' || z === 'beltR'; }
   function gestures(g, it, dt) {
     const r = g.rl, o = other(g), manual = !assisted();
@@ -419,7 +428,7 @@ export function createWeaponRig(scene) {
   }
 
   return {
-    hands: hands3d, planes, initHand, disposeHand, equip, release, pre, post, fired, reloadButton, assisted, meleeHit, bladeSeg, hint, hintLabels, displayGun,
+    get hands() { return hands3d; }, planes, initHand, disposeHand, equip, release, pre, post, fired, reloadButton, assisted, meleeHit, bladeSeg, hint, hintLabels, displayGun,
     other, itemOf,
   };
 }

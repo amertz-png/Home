@@ -77,12 +77,59 @@ await press(190, 797); assert.equal(await ev(() => window.__z.menu.page), 'main'
 await press(650, 337); const started = await ev(() => { const z = window.__z; return { state: z.G.state, menu: z.menu.visible, hands: z.hands.map((h) => h.ctrl.handedness + ':' + z.WEAPONS[z.G.inv[h.slot].wi].id), ev: window.__ev.slice() }; });
 console.log('started:', JSON.stringify(started)); assert.equal(started.state, 'intermission'); assert.ok(started.hands.includes('right:pistol') && started.hands.includes('left:machete')); assert.ok(started.ev.includes('roundStart:1'));
 await ev(() => { const z = window.__z; z.G.timer = 1e6; z.G.hp = z.G.maxHp = 1e7; }); // hold the first wave back while the handling checks run
-// fire three rounds, then reload on A
-const rh = () => ev(() => { const z = window.__z, h = z.hands.find((x) => x.ctrl.handedness === 'right'); return { ammo: z.G.inv[h.slot].ammo, reloading: h.reloadT > 0, weapon: z.WEAPONS[z.G.inv[h.slot].wi].id, game: z.ctx.time.game }; });
+// fire three rounds (a fresh pistol holds 12 in the magazine + 1 in the chamber), then an ASSISTED reload on A
+const rh = () => ev(() => { const z = window.__z, h = z.hands.find((x) => x.ctrl.handedness === 'right'), it = z.G.inv[h.slot]; return { ammo: it.ammo, chambered: it.chambered, reloading: h.rl.assist, weapon: z.WEAPONS[it.wi].id, game: z.ctx.time.game }; });
 for (let i = 0; i < 3; i++) { await button('trigger', 1); await button('trigger', 0); await gameWait(0.2); }
-const fired = await rh(); assert.equal(fired.ammo, 9, 'three shots fired'); assert.equal(await ev(() => window.__ev.filter((e) => e === 'shot').length), 3, 'one shot event per round');
-await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 1)); await until(() => window.__z.hands.some((h) => h.reloadT > 0)); await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 0));
-await pg.screenshot({ path: S + '/xr-reload.png' }); await until(() => { const z = window.__z, h = z.hands.find((x) => x.ctrl.handedness === 'right'); return h.reloadT <= 0 && z.G.inv[h.slot].ammo === 12; }); // reload refills the magazine (1.1 s of game time)
+const fired = await rh(); assert.equal(fired.ammo, 9, 'three shots fired'); assert.ok(fired.chambered, 'the next round is chambered'); assert.equal(await ev(() => window.__ev.filter((e) => e === 'shot').length), 3, 'one shot event per round');
+await ev(() => window.__z.settings.set('reload', 'assisted'));
+await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 1)); await until(() => window.__z.hands.some((h) => h.rl.assist)); await ev(() => window.__xr.controllers.right.updateButtonValue('a-button', 0));
+await pg.screenshot({ path: S + '/xr-reload.png' }); await until(() => { const z = window.__z, h = z.hands.find((x) => x.ctrl.handedness === 'right'); return !h.rl.assist && z.G.inv[h.slot].ammo === 12; }); // reload refills the magazine
+// --- MANUAL reload with the controllers: A drops the mag, the free left hand takes one at the belt, seats it, racks the slide
+const L = (b, v) => ev(([b, v]) => window.__xr.controllers.left.updateButtonValue(b, v), [b, v]);
+const leftTo = async (kind, off = [0, 0, 0]) => { // move the left controller until its palm (or the carried mag) is on the target
+  for (let i = 0; i < 4; i++) {
+    await ev(([kind, off]) => { const z = window.__z, T = z.THREE, R = z.hands.find((h) => h.ctrl.handedness === 'right'), Lh = z.hands.find((h) => h !== R), c = window.__xr.controllers.left;
+      const tgt = kind === 'belt' ? z.rig.hands.zones.centres[0].clone() : R.gun.userData.anchors[kind].getWorldPosition(new T.Vector3());
+      const cur = kind === 'magwell' && Lh.spare ? Lh.spare.getWorldPosition(new T.Vector3()) : Lh.palm.clone(), d = tgt.add(new T.Vector3(...off)).sub(cur);
+      c.position.set(c.position.x + d.x, c.position.y + d.y, c.position.z + d.z); }, [kind, off]);
+    await frames(3);
+  }
+};
+const man = () => ev(() => { const z = window.__z, R = z.hands.find((h) => h.ctrl.handedness === 'right'), Lh = z.hands.find((h) => h !== R), it = z.G.inv[R.slot], r = R.rl;
+  return { ammo: it.ammo, chambered: it.chambered, reserve: it.reserve, magIn: r.magIn, locked: r.slideLocked, back: r.slideBack, holding: Lh.holding === R, racking: Lh.racking === R, events: window.__rel.slice() }; });
+await ev(() => { const z = window.__z, R = z.hands.find((h) => h.ctrl.handedness === 'right'), Lh = z.hands.find((h) => h !== R);
+  z.settings.set('reload', 'manual'); z.equip(Lh, -1); z.G.inv[R.slot].ammo = 0; window.__rel = []; z.ctx.on('reload', (h, n) => { if (h === R) window.__rel.push(n); }); });
+await button('trigger', 1); await button('trigger', 0); await gameWait(0.2);                 // the last round: the slide locks back
+let m = await man(); assert.ok(m.locked && !m.chambered && m.ammo === 0, 'the slide locks back on the last round: ' + JSON.stringify(m)); assert.ok(m.events.includes('slide_lock'));
+await button('trigger', 1); await button('trigger', 0); m = await man(); assert.ok(m.events.includes('dry_fire'), 'an empty gun clicks (no automatic reload in manual mode)'); assert.equal(m.ammo, 0);
+await button('a-button', 1); await button('a-button', 0); m = await man(); assert.ok(!m.magIn && m.events.includes('mag_out'), 'A drops the magazine');
+await leftTo('belt'); assert.equal(await ev(() => { const z = window.__z, Lh = z.hands.find((h) => h.ctrl.handedness === 'left'); return z.rig.hands.zoneAt(Lh.palm); }), 'beltL', 'the left hand is at the belt');
+await L('squeeze', 1); await frames(3); m = await man(); assert.ok(m.holding && m.events.includes('mag_grab'), 'GRIP at the belt takes a fresh magazine: ' + JSON.stringify(m));
+await leftTo('slideGrab', [0, -0.25, 0]); await leftTo('magwell'); await frames(3);
+m = await man(); assert.ok(m.magIn && m.events.includes('mag_in') && m.ammo === 12 && !m.chambered && m.locked, 'the magazine goes into the magwell, slide still locked: ' + JSON.stringify(m));
+await pg.screenshot({ path: S + '/xr-manual-mag.png' });
+await L('squeeze', 0); await frames(2);
+await leftTo('slideGrab'); await L('squeeze', 1); await frames(3); m = await man(); assert.ok(m.racking, 'GRIP on the slide takes hold of it');
+await ev(() => { const z = window.__z, R = z.hands.find((h) => h.ctrl.handedness === 'right'), c = window.__xr.controllers.left; c.position.set(c.position.x - R.md.x * 0.06, c.position.y - R.md.y * 0.06, c.position.z - R.md.z * 0.06); }); await frames(4);
+m = await man(); assert.ok(m.back && m.events.includes('slide_back'), 'pulling it back works the slide: ' + JSON.stringify(m));
+await L('squeeze', 0); await frames(3); m = await man();
+assert.ok(m.chambered && m.ammo === 11 && !m.locked && !m.back && m.events.includes('slide_forward'), 'letting go chambers a round: 11 + 1: ' + JSON.stringify(m));
+await button('trigger', 1); await button('trigger', 0); m = await man(); assert.ok(m.ammo === 10 && m.chambered, 'and it fires again');
+console.log('manual reload:', m.events.join(' '));
+// --- two hands: the free left hand squeezing GRIP on the fore-end holds the gun, and the same shot climbs less
+const rise = async () => { // peak muzzle rise (degrees) of one DMR shot
+  await gameWait(1.2); await ev(() => { const z = window.__z, R = z.hands.find((h) => h.ctrl.handedness === 'right'); window.__peak = 0; window.__iv = setInterval(() => { window.__peak = Math.max(window.__peak, R.hs.rec[3] + R.hs.climb); }, 5); });
+  await button('trigger', 1); await button('trigger', 0); await gameWait(0.4); return ev(() => { clearInterval(window.__iv); return window.__peak * 180 / Math.PI; }); };
+await ev(() => { const z = window.__z, R = z.hands.find((h) => h.ctrl.handedness === 'right'); z.giveWeapon(z.WI.dmr, R); z.G.inv[R.slot].reserve = 99; });
+await frames(4); const one = await rise();
+await leftTo('gripSupport'); await L('squeeze', 1); await frames(4);
+const held = await ev(() => { const z = window.__z, R = z.hands.find((h) => h.ctrl.handedness === 'right'); return { two: R.twoHand, blend: R.hs.two }; });
+assert.ok(held.two, 'GRIP on the fore-end with the empty hand holds the gun two-handed'); await pg.screenshot({ path: S + '/xr-two-hand.png' });
+const two = await rise(); await L('squeeze', 0); await frames(3);
+console.log(`DMR rise one-handed ${one.toFixed(2)} deg, two-handed ${two.toFixed(2)} deg`); assert.ok(one > 0.5 && two < one * 0.85, 'two hands reduce the recoil rise');
+assert.equal(await ev(() => window.__z.hands.find((h) => h.ctrl.handedness === 'right').twoHand), false, 'letting go returns to one hand');
+await ev(() => { const z = window.__z, R = z.hands.find((h) => h.ctrl.handedness === 'right'), Lh = z.hands.find((h) => h !== R);
+  z.G.inv = [{ wi: z.WI.pistol, tier: 0, ammo: 12, reserve: Infinity }, { wi: z.WI.machete, tier: 0, ammo: 0, reserve: 0 }]; z.equip(R, 0, true); z.equip(Lh, 1, true); });
 await button('b-button', 1); await button('b-button', 0); assert.equal((await rh()).weapon, 'machete', 'B swaps weapons');
 await button('thumbstick', 1); await button('thumbstick', 0);
 assert.deepEqual(await ev(() => [window.__z.G.paused, window.__z.menu.page]), [true, 'pause'], 'stick click pauses');
