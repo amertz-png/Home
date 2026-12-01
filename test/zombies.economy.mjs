@@ -103,8 +103,8 @@ for (const id of ['pistol', 'revolver', 'sawed', 'smg', 'nailer', 'pump', 'dmr',
 console.log(res.join(' ')); assert.ok(total > 20, 'the weapons kill zombies: ' + total);
 // --- stop shooting: they must break in and end the run (Second Wind fires first)
 await ev(() => { const z = window.__z; z.opt.bot = false; z.hands[0].trig = false; z.G.maxHp = 100; z.G.hp = 100; z.G.perks = { wind: true }; z.WEAPONS.forEach((w) => { w.dmg = 0; }); });
-let last; const t0 = Date.now(); let sawWind = false;
-while (Date.now() - t0 < 150000) { await gameWait(2); last = await ev(() => { const z = window.__z; return { state: z.G.state, hp: Math.round(z.G.hp), wind: !!z.G.perks.wind, menu: z.menu.visible && z.menu.page }; }); if (!last.wind) sawWind = true; if (last.state === 'over') break; }
+let last; const t0 = Date.now(), g0 = await ev(() => window.__z.ctx.time.game); let sawWind = false; // budget in game seconds (wall clock only as a safety cap)
+while (Date.now() - t0 < 900000 && (last ? last.game : g0) - g0 < 240) { await gameWait(2); last = await ev(() => { const z = window.__z; return { state: z.G.state, hp: Math.round(z.G.hp), wind: !!z.G.perks.wind, menu: z.menu.visible && z.menu.page, game: z.ctx.time.game }; }); if (!last.wind) sawWind = true; if (last.state === 'over') break; }
 await pg.screenshot({ path: `${out}/z-over.png` });
 console.log('undefended ->', JSON.stringify(last), 'second wind used:', sawWind, `${((Date.now() - t0) / 1000).toFixed(0)}s`);
 assert.equal(last.state, 'over'); assert.equal(last.menu, 'over'); assert.ok(sawWind);

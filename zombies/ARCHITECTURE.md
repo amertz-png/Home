@@ -79,8 +79,9 @@ zombies/
     models.js           gun models with moving parts + PBR wear, GLB slots
     handling.js         6-DOF recoil springs, weight/lag, two-hand, shoulder, haptics
     reload.js           manual/assisted reload state machines, chamber tracking
-    fire.js             ballistics, penetration, projectiles, cone/beam/chain, shot VFX
-    sounds.js           layered gun audio
+    fire.js             hitscan ballistics: penetration through boards / glass / zombies / props, range falloff
+    rig.js              per-hand integration: models + handling + reload + hands, grabs, reload gestures, part state,
+                        barrel heat, reload foley + haptics (projectiles, cone/beam/chain still in main.js)
   player/
     hands.js            hand meshes + poses, arm IK, wall push-out, belt slots
   game/
@@ -108,10 +109,12 @@ export const ctx = {
 ```
 
 `ctx.fn` holds functions whose call graph is cyclic, registered by whichever module owns them:
-`hurtZombie(z, amount, opts)`, `killZombie(z, opts)`, `explode(pos, radius, dmg, color, hand)`, `hurtPlayer(amount, fromPos)`, `award(points, atPos)`, `wallHit(origin, dir, maxT)`, `rayZombies(origin, dir, range, fat)`, `say(title, sub, secs, color)`, `giveWeapon(wi, hand)`, `equip(hand, slot)`, `interact(station, hand)`, `repairPlank(p)`, `repairAll()`, `newGame()`, `gameOver()`, `clearField()`.
+`hurtZombie(z, amount, opts)`, `killZombie(z, opts)`, `maybeDrop(z)`, `hitPlank(op, plank, amount)`, `fuseTick(pos)`, optional System 5 hooks `rayProps(origin, dir, maxT) -> t` (with `rayProps.hit = { p, n, surface, pen, prop }`) and `hitProp(prop, point, dir, power)`, `explode(pos, radius, dmg, color, hand)`, `hurtPlayer(amount, fromPos)`, `award(points, atPos)`, `wallHit(origin, dir, maxT)`, `rayZombies(origin, dir, range, fat)`, `say(title, sub, secs, color)`, `giveWeapon(wi, hand)`, `equip(hand, slot)`, `interact(station, hand)`, `repairPlank(p)`, `repairAll()`, `newGame()`, `gameOver()`, `clearField()`.
 
 Events (emit sparingly; arguments are positional):
-`sessionStart(mode)`, `sessionEnd()`, `roomBuilt()`, `roundStart(n)`, `shot(hand, weapon)`, `impact(surface, pos, normal, dir, power)`, `zombieHit(z, zone, amount)`, `zombieKilled(z, opts)`, `playerHurt(amount)`, `purchase(station)`, `settingsChanged(key)`, `qualityChanged(tierName)`.
+`sessionStart(mode)`, `sessionEnd()`, `roomBuilt()`, `roundStart(n)`, `shot(hand, weapon)`, `impact(surface, pos, normal, dir, power)`, `zombieHit(z, zone, amount)`, `zombieKilled(z, opts)`, `playerHurt(amount)`, `purchase(station)`, `settingsChanged(key)`, `qualityChanged(tierName)`, `reload(hand, step)` (every reload.js event of a hand's gun: mag_out, mag_in, slide_back, dry_fire …).
+
+`ctx.R.pushPlanes`: the scanned wall panels (openings left out) and the floor as push-out planes `{ centre, normal, halfW, halfH, axis }` for held guns and hands; `weapon/rig.js` adds one plane per live board each frame.
 
 ## 5. Settings and quality
 
@@ -124,7 +127,7 @@ Events (emit sparingly; arguments are positional):
 | `blackout` | 0–0.85 (Off / Dim / Dark presets) | 0.45 |
 | `flash` | 0–1 muzzle/explosion flash strength on the real room | 0.6 |
 | `flashlight` | bool | true |
-| `reload` | `manual`, `assisted` | `manual` |
+| `reload` | `manual`, `assisted` (the desktop preview is always assisted) | `manual` |
 | `weight` | `weighted`, `direct` (1:1 guns) | `weighted` |
 | `arms` | `hands`, `arms` | `arms` |
 | `aimDot` | bool | false |
@@ -155,10 +158,12 @@ Events (emit sparingly; arguments are positional):
 
 ## 7. Weapons and hands
 
-- Guns stay parented to the controller **target-ray** space (barrel along −Z). Hand meshes and blades use **grip** space. Grip pose in ray space on Touch Plus: position (∓0.004, −0.016, +0.050) m, pitch +45°, yaw ±7° — kept in `data/tuning.js`, not hard-coded.
+- Guns stay parented to the controller **target-ray** space (barrel along −Z); gun space (data/gunModels.js) = ray space with the origin at the top of the pistol grip. `weapon/handling.js` writes the gun's pose relative to the ray (lag, recoil, two-hand aim); the push-out correction is added on top; the muzzle (`h.mz / h.md / h.mu / h.mr`, world) is read from that final pose. Hand meshes (`player/hands.js`, world-space bones under the scene root) attach to the gun anchors; blades and carried magazines sit in **grip** space via `hands.holdPose`. Grip pose in ray space on Touch Plus: position (∓0.004, −0.016, +0.050) m, pitch +45°, yaw ±7° — kept in `data/tuning.js`, not hard-coded.
 - Controller mapping: `buttons[0]` trigger (analog), `[1]` grip (analog), `[3]` stick click, `[4]` A/X, `[5]` B/Y; `axes[2..3]` stick. Do not rely on the menu button or thumbrest. Haptics: `gamepad.hapticActuators[0].pulse(0..1, ms)`, one actuator per controller.
 - **Recoil never touches aim input**: it offsets the gun model and the muzzle transform derived from it, so recoil does move where the next shot goes, exactly as much as it moves the gun.
-- Inventory item shape stays `{ wi, tier, ammo, reserve }` plus `chambered` (bool). `ammo` counts rounds in the magazine. `magOf`, `reserveMax`, `dmgOf` keep their meaning.
+- Inventory item shape stays `{ wi, tier, ammo, reserve }` plus `chambered` (bool). `ammo` counts rounds in the magazine. `magOf`, `reserveMax` (now exported by weapon/reload.js), `dmgOf` keep their meaning; `fill(it)` = full magazine + chambered + full reserve (buys, Max Ammo, Overclock). Every shot calls `reload.consumeRound`, continuous weapons `consumeAmount`; `reload.canFire` gates the trigger.
+- Hand slots: `h.slot = -1` is a free hand (thumbstick flick up / `H` on the desktop). GRIP priority: an empty hand at the other gun's `gripSupport` = two-hand hold; a free or blade hand at a belt zone / the slide while that gun needs it = reload work; otherwise buy / repair (`h.gripUsed` tells main.js the rig used the squeeze).
+- Frame order: `readInput` → `rig.pre(dt, playing, cam)` (poses, grabs, reload gestures) → `updateHand` per hand (trigger, melee, buying) → `rig.post(dt, t, playing)` (reload timers, part state, heat smoke, hands and arms).
 - Weapon data additions (all optional with defaults per class): `recoil { kick, rise, yaw, roll, spring, damping, pattern, buildup, recovery }`, `handling { mass, lag, twoHand, stockLen }`, `haptic { main, support, ms, auto }`, `audio { preset, sample }`, `reloadType ('mag'|'revolver'|'shell'|'cell'|'box'|'none')`, `ballistics { penetration, falloffStart, falloffEnd }`, `grips { main, support, magwell, slide }`.
 
 ## 8. Audio (`core/audio.js`)

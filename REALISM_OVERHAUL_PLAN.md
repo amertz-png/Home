@@ -134,8 +134,8 @@ Each numbered system is one commit (or a short run of commits) so it can be reve
 - [x] **F. Foundation** — split `zombies/main.js` into modules behind a shared context with no behaviour change; move tuning into `zombies/data/`; settings store
 - [!] **1. Graphics and rendering** — done and tested in headless Chromium and the IWER emulator; look and GPU cost need a headset (section 1)
 - [!] **2. Zombies** — done and tested in headless Chromium and the IWER emulator; motion feel, attack readability and GPU cost need a headset (section 2)
-- [ ] **3. Guns**
-- [ ] **4. Player body**
+- [!] **3. Guns** — done and tested in headless Chromium and the IWER emulator (manual reload and two-hand grip driven with emulated controllers); feel, haptics, fit and GPU cost need a headset (section 3)
+- [!] **4. Player body** — done and tested in headless Chromium and the IWER emulator; hand fit against real hands, arm comfort and GPU cost need a headset (section 4)
 - [ ] **5. Environment polish**
 - [ ] **6. Performance pass**
 - [ ] **7. Verification, debug menu, final report**
@@ -230,6 +230,57 @@ The procedural body is the default and the only body that ships. The GLB slot `z
 - Ragdoll and gib tuning by eye; corpse sinking under the real floor (hidden by the floor occluder).
 - Creature audio mix, occlusion strength and footstep density by ear.
 
+## 3. Guns
+
+### What was done
+
+| Area | Result | Where |
+| --- | --- | --- |
+| Models | `gfx.js` `buildGun` / `bakeModel` are gone. Held guns are `weapon/models.js` skinned models (≤ 6 draw calls, moving parts as bones, PBR wear), built once per hand per weapon × Overclock tier and cached; the three tiers are distinct finishes (tier 1 heat-treated blue/bronze with amber traces, tier 2 purple with magenta traces), uniforms only. Wall racks and the crate roll use `buildDisplayGun` (one draw call each, shared geometry + material), laid flat on the plate, real size up to 0.58 m | `weapon/rig.js` `modelFor`, `displayGun`; `main.js` `buildStations`, `updateStations` |
+| Moving parts | Every frame `applyPartState` gets: slide / bolt cycling per shot and locked back on empty, hammer (revolver: rises with the analog trigger, falls on the shot; pistol: cocked while a round is chambered), trigger = analog trigger value, selector, AR port cover opens on the first shot, cylinder swings out / turns one chamber per shot, pump follows the support hand, break action opens, LMG barrels spin with the spin-up, energy vents open with heat / charge, energy glow follows the cell charge, barrel heat glow, the magazine / cell drops out and goes back in | `weapon/rig.js` `partState` (state from `weapon/reload.js` `r.parts`) |
+| Handling | Per hand `weapon/handling.js` turns the controller target-ray pose into the gun pose: weighted lag by mass (`settings.weight` Weighted / 1:1), 6-DOF recoil springs, two-hand aim, shoulder detection (stock anchor vs a shoulder pocket estimated from the head). Recoil moves the GUN; the muzzle is read from the recoiled, pushed-out gun, so the next shot leaves where the gun points. The camera is never touched | `weapon/rig.js` `pre` |
+| Two hands | An EMPTY hand (flick the stick up to free it) that squeezes GRIP within `REACH.grab` of the other gun's `gripSupport` anchor holds that gun: aim follows main grip → support grip, recoil and lag drop (`twoHandBonus`, `twoHandStiff`), haptics go to both hands; letting go of GRIP releases. This takes priority over GRIP = buy / repair; the slide wins over the fore-end when the palm is nearer to it. The solver's fore-end and butt points are aligned with each model's anchors at first build (`handling.setGeometry`) | `weapon/rig.js` `pre`, `main.js` `updateHand` (`gripUsed`) |
+| Reloads | `weapon/reload.js` owns the rounds: `{ wi, tier, ammo, reserve, chambered }` (+1 in the chamber of closed-bolt guns; HUD shows `12+1 / ∞`). Manual (default): A/X drops the magazine (a physical magazine via `fx.debris`), the off hand (empty or holding a blade, which is sheathed while it works) squeezes GRIP in a belt zone (`hands.zoneAt`) to take a fresh one (shown in that hand), brings it to the magwell, then racks the slide / charging handle (GRIP near `slideGrab` / `boltGrab`, pull back ≥ 3.2 cm, let go) or presses A/X for the slide release. Revolver / Thumper: A/X swings the cylinder out, muzzle up dumps the empties, a speedloader (empty cylinder) or single rounds from the belt, a wrist flick or A/X shuts it. Pump: shells one at a time from the belt into the port, work the pump with the support hand (or A/X one-handed). Cells like magazines, then they charge. One-handed fallback: dip the gun's magwell / port into a belt pouch. Assisted: A/X plays the same steps on timers (Quick Hands ×0.5) and an empty gun starts it on the trigger. The trigger on an empty / open / unracked gun dry-fires (no automatic reload in manual). Desktop preview and `?bot`: always assisted, with a fake support hand on every gun that has a fore-end | `weapon/rig.js` `gestures`, `reloadButton`; `main.js` `triggerGun` |
+| Ballistics | Hitscan rounds walk the ray through boards, hanging glass, frames (stop), zombies, props (System 5 hook) and the room: each crossing costs penetration energy (`MATERIAL_PEN`: flesh 1, board 0.35, glass 0.1, prop 0.5, walls / frames / metal plates stop it), every hit does damage × min(1, energy left) × range falloff. Shotguns: one ray per pellet. Surface impacts through `fx.impacts` | `weapon/fire.js` |
+| Shot effects | Barrel heat per weapon (`SHOT_FX`): rises per shot, cools per second; above `smokeAt` the muzzle trails smoke wisps between shots (rate × quality particles); above `glowAt` the barrel glows (medium tier and up). Muzzle flash + light on the real room and ejected casings with per-floor bounce sounds as before (casings now leave the model's ejection port) | `weapon/rig.js` `post`, `main.js` `fireWeapon` |
+| Audio + haptics | Gunshots as before (`audio.gunshot`, Overclock tier, indoor tail). Every reload event → a named foley event (`RELOAD_AUDIO`: mag_out → magEject … dry_fire → dryFire) at the magwell, and a haptic pulse from `handling.hapticFor` on the gun hand plus the working / supporting hand. Per shot: `fire` / `fire_auto` (rolling buzz) on the gun hand and the support hand's share when two-handed. Melee hits pulse by swing speed | `weapon/rig.js` `onReloadEvent`, `haptic` |
+| Melee | Machete and Plasma Edge sit in the hand at the controller grip (`hands.holdPose`). Damage and push scale with the blade speed, the cut direction is the blade's velocity, `power = speed / 2.5` (×1.4 energy) so strong slashes sever limbs through System 2's zone hits | `main.js` `updateHand`, `data/zombies.js` `meleeSpeedPower` |
+| HUD | Wrist/gun HUD: magazine + `+1` chamber, reserve, points, health, perks; a small manual-reload hint (`eject → belt → insert → rack`, per reload type) with the current step lit replaces the perk row while it applies | `main.js` `drawHud`, `weapon/rig.js` `hint` |
+| Settings | Settings page: Reload Manual / Assisted, Weapon weight Weighted / 1:1, Body Hands + arms / Hands only, Floor (casing and step sounds); the same on the start page. The tutorial controls page explains GRIP (two-hand first, then buy / repair / belt) and the reload | `main.js` menu, `index.html` |
+| Tests | `test/xr.emulated.mjs` drives a manual pistol reload with emulated controller poses (lock-back, dry fire, A ejects, left palm to the belt zone + GRIP, carried magazine to the magwell, rack the slide back and let go: 11 + 1, fires again) and a two-handed DMR shot (peak rise 7.2° one-handed vs 1.5° two-handed in the last run). `test/zombies.economy.mjs`: the crate result is pinned in the bag check (a Plasma Edge roll replaced the machete) | `test/` |
+
+### Where each tuning value lives
+
+- `zombies/data/handling.js`: recoil, weight / lag, two-hand and shoulder bonuses, haptic patterns and reload types / assisted timings per weapon class and per weapon (edited on `zombies/tune.html`); `RELOAD_GLOBAL` (partial mags back to the reserve, Quick Hands ×0.5, part easing).
+- `zombies/data/gunModels.js`: model dimensions, anchors (grip, fore-end, magwell, slide, ejection port, muzzle, stock, blade), part motion, tier finishes, heat and glow colours.
+- `zombies/data/weapons.js`: `MATERIAL_PEN`, `BALLISTICS` (penetration, falloff per weapon), `SHOT_FX` (heat per shot, cooling, smoke and glow thresholds), `RELOAD_AUDIO` (reload event → foley, pitch, gain).
+- `zombies/data/hands.js`: `GUN_HOLD` (which pose holds what: main grip, support per weapon, magazine, rack, blade, free hand), `REACH` (grab / magwell / slide distances, rack and pump travel, dip interval, eject angle, flick rate), poses and belt zones.
+- `zombies/data/zombies.js` `ZOMBIE_AI.meleeSpeedPower`; `zombies/data/tuning.js` `HANDS` (grip-vs-ray offset).
+
+### Needs a headset
+
+- Recoil amplitude, lag limits (3 cm / 5°), two-hand stiffness and the shoulder pocket by feel; haptic strengths on the Touch Plus actuators.
+- Reload reach distances (belt zones, magwell 7.5 cm, slide 7.5 cm, rack 3.2 cm, pump 5.5 cm), the revolver flick threshold (7 rad/s) and whether the one-handed dip fires by accident when the gun rests at the hip.
+- Fragment cost of the triplanar gun materials filling the view; display-gun rack cost (one call per gun, 19 guns).
+
+## 4. Player body
+
+### What was done
+
+| Area | Result | Where |
+| --- | --- | --- |
+| Hands + arms | The old ellipsoid glove is gone. `player/hands.js` gloved hands (1 skinned draw call) and sleeves with two-bone IK from a body estimated off the head (1 more; Settings › Body: Hands only drops it). Gun hand: `pistol` pose on `gripMain` with the index finger on the analog trigger; support hand: `foreEnd` / `pistolSupport` / `pump` / `vertGrip` per weapon on `gripSupport`; `magPinch` carrying a magazine, `slidePinch` on the slide while racking, `blade` around the blade grip, free hands close with the analog grip | `weapon/rig.js` `poseHands` |
+| Grip space | `hands.holdPose(side, pose, src)` gives the pose of an object held in a pose with the hand exactly at its controller (blades, carried magazines); `hands.gripPose` the palm point used for reach tests | `player/hands.js` |
+| Walls and boards | Gun sample points (muzzle, grip, magwell, stock, light mount, fore-end; blade tip / base / grip) go through `hands.pushOut` against the scanned wall panels (openings left open), the floor and one plane per live board; the correction moves the gun (attached hands follow) and the muzzle. Free hands are pushed by `hands.update` with the same planes | `weapon/rig.js` `rebuildPlanes`, `pushGun`; `main.js` `buildRoom` (`R.pushPlanes`) |
+| Weight | Weighted handling (lag and inertia from mass) or fully 1:1 (Settings › Weapon weight) | `weapon/handling.js` |
+| Comfort | The game has no artificial locomotion or turning (room-scale only), so no comfort vignette is needed; nothing moves the camera (recoil, hits and explosions use the gun, haptics, audio and the world) | — |
+| Desktop | The desktop preview shows the right hand on the gun and a fake support hand on two-handed guns, assisted reloads; `H` frees the hand | `main.js` `readInput`, `weapon/rig.js` |
+
+### Needs a headset
+
+- Whether the virtual hands sit where the real hands are (grip fits were tuned on the models' anchors in the emulator), arm comfort seated / crouching, the belt zone height for different players.
+- GPU cost: 13.7k hand triangles + 4.3k arm triangles per eye (plus the shadow pass on medium+); the low tier halves the hand rings but only takes effect at session start or a quality chosen in the menu.
+
 ## 8. Assets the owner needs to source
 
 Nothing license-clean and high-detail is reachable from the build environment (only `raw.githubusercontent.com` and the npm registry are reachable). The game therefore ships with procedural models and runs with **no** external assets. Each item below is an optional drop-in that replaces the procedural version.
@@ -260,12 +311,14 @@ The exact slot names and a manifest are documented in `zombies/assets/README.md`
 - Crawlers cross a window sill by raising their ground to the sill height (no dedicated crawl-over animation); zombies do not path around furniture; corpses collide with walls and the floor only (not furniture or each other).
 - Hit capsules are the canonical skeleton's radii scaled by size; fat variants get a thicker torso only as a fallback when the exact capsules miss.
 - `ARCHITECTURE.md` still places `VARIANTS` in `data/zombies.js` (they live in `data/variants.js`) and does not list `ctx.fn.maybeDrop / hitPlank / fuseTick` (documented in `zombie/ai.js`); `assets/README.md` still says the zombie loader "arrives with the zombie-body system".
-- Bullets pass through boards and hanging glass (impact effects only); real penetration arrives with the gun system.
+- Bullets do not damage the boards they pass through (the player's own barricade); props (System 5) only have a penetration hook (`ctx.fn.rayProps` / `hitProp`).
 - Wall holes for bullets that pass a board are drawn only where the round meets a solid surface; there is no exit hole on the far side of a board.
 - A governor step-down from medium to low mid-wave switches the flashlight shadow off, which recompiles lit materials once (a visible hitch at the moment the game is already struggling). The horde skin shader no longer adds to it: a governor step keeps its detail level (only a tier chosen in the settings changes it), but the mood fallback and `frameWood` programs still compile on that step (system 1).
 - Distant zombies (beyond `animLodNear`) carry their last pose with the root between animation updates: the body no longer steps, but a planted foot slides up to ~3 cm (runners ~8 cm) and settles back at each update. Raising `animLodFarHz` is the alternative if that reads worse in the headset.
 - The first ~2 s of a wave still allocate ~130 KB per frame in the skeleton / anim code before V8 optimises it (the extended warm-up only took it down from ~155 KB); a warm-up through the real spawn/update path would be needed.
-- Textures are generated on the main thread at page load (about 0.5–0.7 s at medium in headless Chromium); the first crate roll of a weapon builds its display model on demand.
+- Textures are generated on the main thread at page load (about 0.5–0.7 s at medium in headless Chromium); the first crate roll of a weapon builds its display model on demand, and the first time a hand draws a weapon (or an Overclock tier) its held model is built (tens of milliseconds).
+
+- **Guns + body (systems 3, 4):** feel of recoil / lag / haptics, reload reach distances and hand fit need a headset (sections 3 and 4). Held gun models are built on first draw (a short hitch the first time a weapon or tier is drawn). Recoil from a shot reaches the muzzle on the next frame, so the rounds an automatic fires in the same long frame leave from one pose. The hand detail level is chosen at session start / in the menu, not on a governor step. Two-hand grabs need an empty hand (stick flick up); a blade hand can still do the reload work. The emulator's controller poses are synthetic: the belt zones and the magwell / slide reach were exercised there, not with real arms.
 
 _More items are added as each system lands._
 

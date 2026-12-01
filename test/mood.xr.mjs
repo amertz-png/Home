@@ -45,7 +45,8 @@ await ev(() => {
       sc.onAfterRender = orig; const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, d = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, d);
       const A = Math.round(z.mood.blackout * 255); let n = 0, sumA = 0, atA = 0, dark = 0, opaque = 0, raised = 0, raisedBright = 0, bright = 0;
       for (let i = 0; i < d.length; i += 4) { const a = d[i + 3]; if (a === 255) { opaque++; continue; } n++; sumA += a; if (Math.abs(a - A) <= 2) { atA++; if (d[i] <= 4 && d[i + 1] <= 4 && d[i + 2] <= 6) dark++; } if (a > A + 2) { raised++; if (Math.max(d[i], d[i + 1], d[i + 2]) > a + 8) raisedBright++; } if (Math.max(d[i], d[i + 1], d[i + 2]) > A + 20) bright++; }
-      let up = 0; const prev = window.__prevA; if (prev && prev.length === d.length / 4) for (let i = 0; i < prev.length; i++) if (d[i * 4 + 3] > prev[i] + 2) up++;
+      let up = 0; const prev = window.__prevA, M = window.__unstable; if (prev && prev.length === d.length / 4) for (let i = 0; i < prev.length; i++) { const da = d[i * 4 + 3] - prev[i];
+        if (window.__learn) { if (Math.abs(da) > 2) M[i] = 1; } else if (da > 2 && !(M && M[i])) up++; }
       const pa = window.__prevA = new Uint8Array(d.length / 4); for (let i = 0; i < pa.length; i++) pa[i] = d[i * 4 + 3];
       let px = null;
       if (probe) { const cam = z.renderer.xr.getCamera().cameras[0], v = new z.THREE.Vector3(probe[0], probe[1], probe[2]).project(cam), vp = cam.viewport; const x = Math.round(vp.x + (v.x * 0.5 + 0.5) * vp.z), y = Math.round(vp.y + (v.y * 0.5 + 0.5) * vp.w); const o = (y * W + x) * 4; px = [d[o], d[o + 1], d[o + 2], d[o + 3]]; }
@@ -73,14 +74,21 @@ await frames(20); const after = await grab();
 console.log('3 flash: mean alpha before', before.meanA.toFixed(1), 'flash frame', during.meanA.toFixed(1), 'after', after.meanA.toFixed(1));
 assert.ok(during.meanA < before.meanA - 5, 'the muzzle flash lowers alpha around the player'); assert.ok(Math.abs(after.meanA - before.meanA) < 4, 'and it goes away');
 // --- 4. additive effects leave alpha alone (compared with the same view without them: UI text may sit over the darkness)
-await ev(() => { const z = window.__z; z.fx.clear(); for (const st of z.R.stations) st.panel.mesh.visible = false; z.hands.forEach((h) => { h.hud.mesh.visible = false; }); });
-await frames(3); const c0 = await grab();
+// (the controllers go down behind the player first: the held guns and gloved hands keep easing by sub-pixel amounts, which
+// would flip anti-aliased edge pixels between the two grabs)
+await ev(() => { const z = window.__z, d = window.__xr; z.fx.clear(); for (const st of z.R.stations) st.panel.mesh.visible = false; z.hands.forEach((h) => { h.hud.mesh.visible = false; });
+  for (const c of [d.controllers.left, d.controllers.right]) c.position.set(0, 0.2, 1.5); });
+await frames(12); await ev(() => window.__z.fx.clear()); await frames(3);
+// pixels that change by themselves between quiet frames (the animated yard behind the openings) are left out of the check
+await grab(); await ev(() => { window.__learn = true; window.__unstable = new Uint8Array(window.__prevA.length); });
+for (let k = 0; k < 4; k++) { await frames(1); await grab(); }
+await ev(() => { window.__learn = false; }); const c0 = await grab(); const unstable = await ev(() => window.__unstable.reduce((a, v) => a + v, 0));
 await ev(() => { const z = window.__z, T = z.THREE;
   const p = new T.Vector3(0.3, 1.5, -1.6); for (let i = 0; i < 6; i++) z.fx.glow.burst(p, 40, 1.2, 2.5, 1.4, 0.5, 2.5, 0, 0);
   z.fx.segs.seg(new T.Vector3(-0.6, 1.2, -1.5), new T.Vector3(1.2, 1.8, -1.8), 0x66e0ff, 0.05, 3); z.fx.segs.bolt(new T.Vector3(-0.8, 1.7, -1.6), new T.Vector3(1.0, 1.1, -1.4), 0x7fd4ff, 0.03, 3, 0.2);
   window.__bad = []; z.scene.traverse((o) => { const m = o.material; if (m && (Array.isArray(m) ? m : [m]).some((q) => q.blending === T.AdditiveBlending)) window.__bad.push(o.name || o.type); }); });
 await frames(2); const c4 = await grab(); const bad = await ev(() => window.__bad);
-console.log('4 additive:', JSON.stringify({ without: { bright: c0.bright, raisedBright: c0.raisedBright }, alphaRaisedPx: c4.up, bright: c4.bright, raised: c4.raised, raisedBright: c4.raisedBright, additiveMaterials: bad }));
+console.log('4 additive:', JSON.stringify({ unstable, without: { bright: c0.bright, raisedBright: c0.raisedBright }, alphaRaisedPx: c4.up, bright: c4.bright, raised: c4.raised, raisedBright: c4.raisedBright, additiveMaterials: bad }));
 await pg.screenshot({ path: OUT + '/mood-xr-4-glow.png' });
 assert.ok(c4.bright > c0.bright + 100, 'the glow effects are on screen'); assert.equal(c4.up, 0, 'no pixel gains alpha when the glow effects are added'); assert.deepEqual(bad, [], 'no AdditiveBlending material in the scene');
 console.log('errors:', errs.slice(0, 5)); assert.equal(errs.length, 0);
