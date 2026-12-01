@@ -162,6 +162,10 @@ for (const q of ['low', 'medium', 'high', 'ultra']) {
     z.ctx.fn.hitPlank(op, pl, 1); out.wear1 = pl.wear; const c = pl.mesh.geometry.attributes.color; out.colorMin = Math.min(...c.array);
     z.ctx.fn.hitPlank(op, pl, 5); out.rubble = [rub0, e.dressing.stats().rubble];
     for (let i = 0; i < 4; i++) await frame();
+    // ambience: beds running, one wind + horde pair per opening; an opening with every board gone is fully open
+    for (let i = 0; i < 200 && !z.audio.ambienceOn; i++) await frame();
+    for (const p of op.planks) if (p.hp > 0) z.ctx.fn.hitPlank(op, p, 5); await frame(); await frame();
+    const A = z.audio._amb; out.amb = A && { on: z.audio.ambienceOn, n: A.open.length, open0: A.open[0].open, open1: A.open[1].open, horde: A.lv.horde, wet: z.audio.revAmount };
     // fog over a body outside matches the yard's own curve; a crawler inside leaves blood smears
     const walker = z.spawnZombie('walker', z.R.openings[1], 1); for (let i = 0; i < 3; i++) await frame(); out.fogNow = [walker.depth, walker.fog];
     // rebuild the room: the old yard / dressing / props leave the scene
@@ -179,6 +183,7 @@ for (const q of ['low', 'medium', 'high', 'ultra']) {
   const fogWant = await ev(async (d) => (await import('/zombies/room/yard.js?v=3')).yardFogAmount(d, 1), g.fogNow[0]);
   console.log('  game:', JSON.stringify(g), 'fog want', fogWant.toFixed(3));
   assert.ok(g.built, 'yard, dressing and props built into the scene'); assert.ok(g.phase === 'wave' || g.phase === 'waveLate', 'ambience phase follows the game');
+  assert.ok(g.amb && g.amb.on && g.amb.n === 4 && g.amb.open0 === 1 && g.amb.open1 < 1 && g.amb.horde > 0, `ambience beds per opening, muffled by boards (${JSON.stringify(g.amb)})`);
   assert.equal(g.bottleAlive, false, 'a hitscan round shatters a bottle (fire.js -> rayProps / hitProp)');
   assert.ok(g.wear1 > 0 && g.colorMin < 1, 'a board hit wears the board'); assert.ok(g.rubble[1] > g.rubble[0], 'a broken board drops rubble inside');
   assert.ok(Math.abs(g.fogNow[1] - Math.min(0.95, fogWant)) < 0.03, `zombie fog follows the yard curve (${g.fogNow[1]} vs ${fogWant})`);
@@ -187,7 +192,7 @@ for (const q of ['low', 'medium', 'high', 'ultra']) {
   assert.ok(g.culledUp, 'no opening near the view (looking at the ceiling): the yard is not drawn');
   assert.ok(g.openingScissor && g.openingScissor[2] * g.openingScissor[3] > 0 && g.openingScissor[2] * g.openingScissor[3] < 0.8 * g.full[0] * g.full[1] && g.scissorOff, `one opening in view: the yard is scissored to part of the screen (${g.openingScissor} of ${g.full}), scissor test restored`);
   assert.deepEqual(errs, [], 'no page errors in the game');
-  ok('game integration: props hook, board wear + dressing, zombie fog, rebuild / new game, yard cull + scissor');
+  ok('game integration: props hook, board wear + dressing, ambience per opening, zombie fog, rebuild / new game, yard cull + scissor');
   await pg.close();
 }
 await b.close();
