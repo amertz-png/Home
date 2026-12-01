@@ -376,11 +376,31 @@ SUITE_RESULTS
 
 ### End-to-end play-through
 
-E2E_RESULTS
+`test/playthrough.e2e.mjs` (both runs pass, zero page errors, console errors or warnings):
+
+| Step | Desktop preview | Emulated Quest 3 `immersive-ar` (IWER, 4 × 5 m room, a door and a window) |
+| --- | --- | --- |
+| Start | START pressed through the menu panel | START pressed with the right controller's laser and trigger |
+| Rounds 1–3 | `?bot` input (aims at the nearest zombie, fires, reloads) with the Warden AR: 20 kills, 2,090 points earned | Scripted input: the right controller aimed at the nearest zombie every 30 ms, trigger pulled and released (Warden AR, assisted reloads): 22 kills, 17 headshots, 2,220 points earned; the governor stepped medium → low under SwiftShader |
+| Pace | Intermissions cut to 1 s and spawns 0.3 s apart (SwiftShader runs game time ~10× slower than real time); god mode on until game over | same |
+| Buy / Overclock / perk | Camera on the station + F: Longshot DMR (1,600), Overclock → tier 1 (5,000), Quick Hands (3,000) | Controller ray on the station + GRIP: Longshot DMR, Overclock → tier 1, Iron Skin (HP 220) |
+| Points | Topped up with the gallery's +points to afford all three (the rounds earn ~2,100) | same |
+| Reload | Three shots, R: assisted reload refills the magazine (the desktop preview is always assisted) | **Manual**: pistol fired dry (slide locks), A drops the magazine, left hand takes one at the belt, seats it, racks the slide: `slide_lock mag_out mag_grab mag_in slide_back slide_forward`, 11 + 1 |
+| Two-hand grip | n/a (one hand) | Free left hand squeezes GRIP on the DMR fore-end: two-handed, a shot fired, released back to one hand |
+| Pause | Escape → pause page | Stick click → pause page, game time frozen |
+| Settings | All 13 buttons pressed once: each value changes and is saved (`quality auto→low` applied the tier) | All 13 by laser, same checks |
+| Debug gallery | (covered by `test/debug.game.mjs`) | Settings → gallery by laser, Weapons tab, LEFT HAND, TIER 2, Viper SMG → the left hand holds a tier-2 SMG, the right keeps its gun |
+| Game over | Damage through `hurtPlayer` with god mode off: OVERRUN page, `breach-night-best-round` = 3 | same |
+| Play again | PLAY AGAIN: round 1, 500 points, pistol + machete, perks cleared; a worse game keeps best = 3 | PLAY AGAIN by laser: same, max HP back to 100; session ended, best = 3 kept |
+
+Run time on this 4-core host: ~17 min in all (rounds 1–3 ~10 min on the desktop at tier high, ~2 min in XR after the governor stepped to low), run alone (with a second browser test in parallel SwiftShader slows to a crawl and the round wait times out). `E2E_QUICK=1` jumps to round 3 through the gallery for test development only.
 
 ### Fixes made during verification
 
-FIXES
+- No game defect surfaced in the two suite runs or the play-throughs; everything changed in this system is the gallery wiring (above) and its two `zombie/ai.js` hooks.
+- The gallery's World tab text said every toggle is unsaved; flashlight, perf HUD and quality are real settings, so it now says which are session overrides.
+- Test fixes while writing the new tests (no assertion weakened): spawns are pulled in front of a nearer wall, so `debug.game.mjs` faces a direction with room for 2.5 m and checks the pulled-in distance (2.15 m) separately; five frozen spawns placed on one spot are pushed apart by the crowd separation first, then checked for standing still; in XR the left controller is pointed at the floor before a menu press (the first hand whose ray is on the panel owns it).
+- Running two SwiftShader browser tests at once on this 4-core host slows game time by 5–10× (round waits time out); the suite runner and the play-through run one test at a time.
 
 ## 8. Assets the owner needs to source
 
