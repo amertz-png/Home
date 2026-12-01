@@ -18,29 +18,61 @@ Any other static host works the same way (Netlify Drop, Cloudflare Pages, …).
 ## Try it on a computer
 
 ```bash
-python3 -m http.server 8765
+python3 -m http.server 8767
 ```
 
-Then open `http://localhost:8765/`. Golf shows a demo view (Space = demo swing, M = switch tool). Breach Night has a mouse-and-keyboard preview; add `?bot=1` to watch it play itself.
+Then open `http://localhost:8767/`. Golf shows a demo view (Space = demo swing, M = switch tool). Breach Night (`/zombies/`) has a mouse-and-keyboard preview: mouse aims and fires, F = grip (buy / repair), R = reload, wheel or Q / E = switch weapon, H = hands free, L = flashlight, Esc or P = pause.
+
+URL options for `/zombies/`:
+
+| Option | What it does |
+| --- | --- |
+| `?bot=1` | Self-playing desktop preview (aims at the nearest zombie and fires) |
+| `?debug=1` | Opens the **debug / test gallery** straight after entering (desktop preview, or after the room scan in the headset) |
+
+### Debug / test gallery
+
+In the headset menu: Settings → "Debug / test gallery" (or `?debug=1`). Three tabs:
+
+- **Zombies**: spawn each visual variant (Civilian, Worker, Soldier, Heavy, Bloated) or gameplay type (walker, runner, crawler, brute, bloater) 2.5 m in front of you (pulled in front of a nearer wall), frozen or walking; a line-up of all five; kill all; ragdoll on the next kill; cut a limb or behead the nearest zombie; set the round; time scale 1× / 0.25×.
+- **Weapons**: give any of the 21 weapons at tier 0, 1 or 2 to the left or right hand; infinite ammo; god mode; +10,000 points.
+- **World**: blackout, flashlight, shadows and performance HUD toggles; cycle the quality tier; hit-zone capsule and room plane / opening debug draws; time scale.
+
+The world keeps running behind the page (walking spawns walk), the hands do not fire while it is open. Blackout, shadows, god mode, infinite ammo and time scale are session-only; flashlight, perf HUD and quality are your saved settings. If no game is running, the first spawn / weapon / round action starts one and leaves it paused behind the page.
+
+### Tuning
+
+- Every gameplay and feel number lives in `zombies/data/*.js` (table in `REALISM_OVERHAUL_PLAN.md`, "Where every tuning value lives").
+- `http://localhost:8767/zombies/tune.html` is the desktop **weapon handling inspector**: per-weapon recoil, weight / lag, two-hand and shoulder bonuses, haptics and reload timings, with a plot of the simulated recoil response; it exports the edited `data/handling.js` text to paste back.
 
 ## Tests
 
-```bash
-node test/golf.test.mjs
-```
+Start the dev server first (`python3 -m http.server 8767` in the repo root). Browser tests use Playwright's Chromium (`/opt/node22/lib/node_modules/playwright` by default, or set `NODE_GLOBAL`), run headless with SwiftShader at 480×270, and take `URL=http://host:port` to test another server. The XR tests drive a real WebXR session through Meta's IWER emulator (Quest 3 profile, synthetic room scan with a door and a window): pass a folder that holds `node_modules/iwer`.
 
 ```bash
+# pure / Node
+node --test test/skeleton.test.mjs test/zombie.anim.test.mjs test/zombie.damage.test.mjs test/handling.test.mjs test/reload.test.mjs
 node test/room.test.mjs
+node test/golf.test.mjs
+# browser (desktop preview)
+node test/zombies.browser.mjs <shots> 3      # self-play
+node test/zombies.economy.mjs <shots>        # points, buys, crate, overclock, perks, every weapon, power-ups, settings, game over
+node test/zombies.combat.mjs <shots>         # hit zones, damage, dismemberment, corpses
+node test/guns.verify.mjs  node test/hands.verify.mjs  node test/fx.verify.mjs  node test/zombies.body.verify.mjs
+node test/materials.verify.mjs  node test/audio.verify.mjs  node test/env.verify.mjs
+node test/debug.verify.mjs <shots>           # the gallery page alone, stub actions, layout
+node test/debug.game.mjs <shots>             # the gallery in the real game: every action checked on the live game
+# XR (IWER)
+node test/xr.emulated.mjs <dir with node_modules/iwer>
+node test/mood.xr.mjs <dir with node_modules/iwer> [shots]
+node test/playthrough.e2e.mjs <dir with node_modules/iwer> [shots] [desktop|xr]   # end-to-end play-through, both modes
+# performance harness (draw calls, triangles, programs, garbage, JS ms; before / after against another build; see test/perf/README.md)
+node test/perf.measure.mjs --url http://localhost:8767 --label current --out <dir>/current.json --iwer <dir with node_modules/iwer>/node_modules/iwer
 ```
-
-The browser tests need a local server on port 8766 and Playwright. `test/zombies.browser.mjs` is a self-playing run, `test/zombies.economy.mjs` covers buying, perks, every weapon and game over, and `test/xr.emulated.mjs` drives a full emulated Quest session with a synthetic room scan (needs the `iwer` package; pass the folder that holds its `node_modules`).
 
 ## Layout
 
 - `lib/xrkit.js` — shared session, controller, panel and synth-audio helpers
-- `lib/three.module.js`, `lib/three.core.js` — three.js r187 (MIT, see `lib/THREE-LICENSE`)
+- `lib/three.module.js`, `lib/three.core.js`, `lib/three-addons/` — three.js r187 (MIT, see `lib/THREE-LICENSE`)
 - `golf/physics.js` — tempo detector, ball flight and putting maths (pure, unit-tested)
-- `zombies/data.js` — weapons, prices, perks, enemy types and round rules
-- `zombies/room.js` — room-scan parsing: walls, real doors/windows, wall-mount slots (pure, unit-tested)
-- `zombies/gfx.js` — procedural textures, the instanced zombie rig, gun models and pooled effects
-- `zombies/main.js` — game loop, weapons, economy, in-headset menu and tutorial
+- `zombies/` — Breach Night; module map and contracts in `zombies/ARCHITECTURE.md`, the realism overhaul plan, status and owner checklist in `REALISM_OVERHAUL_PLAN.md`, optional asset slots in `zombies/assets/README.md`

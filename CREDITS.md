@@ -33,8 +33,13 @@ Everything in this repository is original work unless it is listed here.
 
 ### Other assets
 
-None yet. Models, textures and the environment map are procedural. Optional owner-supplied drop-ins are described in `zombies/assets/README.md`; anyone who adds one should add its source and licence here.
+None. The zombie bodies and gear, the guns, the hands and arms, the yard, the props, every texture and the night environment map are generated in code at run time (`zombies/zombie/body.js`, `zombies/weapon/models.js`, `zombies/player/hands.js`, `zombies/room/*.js`, `zombies/render/textures.js`, `zombies/render/mood.js`) and are original to this project. Optional owner-supplied drop-ins are described in `zombies/assets/README.md` (only the audio slots are read by the game today); anyone who adds a file should add its source and licence here.
 
 ## Third-party code
 
 - three.js r187 (`lib/three.module.js`, `lib/three.core.js`) and the add-ons vendored in `lib/three-addons/`: MIT licence, © 2010–2026 three.js authors (see `lib/THREE-LICENSE`).
+
+## Test-only tools (not shipped, not in the repository)
+
+- IWER (Immersive Web Emulation Runtime) 2.8.0 by Meta, MIT licence, with its dependencies gl-matrix (MIT) and webxr-layers-polyfill (Apache-2.0): loaded from a local `node_modules` by the XR tests (`test/xr.emulated.mjs`, `test/mood.xr.mjs`, `test/playthrough.e2e.mjs`, `test/perf.measure.mjs`).
+- Playwright with its bundled Chromium (Apache-2.0): drives every browser test.

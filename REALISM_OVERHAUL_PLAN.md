@@ -358,49 +358,91 @@ Target: the headset's native refresh on Quest 3 (72 Hz = 13.9 ms, or 90 Hz = 11.
 
 ## 8. Assets the owner needs to source
 
-Nothing license-clean and high-detail is reachable from the build environment (only `raw.githubusercontent.com` and the npm registry are reachable). The game therefore ships with procedural models and runs with **no** external assets. Each item below is an optional drop-in that replaces the procedural version.
+The game ships with procedural models and textures, a generated night environment map, synthesised audio and 26 recorded CC0 gunshots (Free Firearm SFX Library, provenance in `/CREDITS.md`). Nothing license-clean and high-detail was reachable from the build environment, so everything below is an **optional** drop-in. This list matches `zombies/assets/README.md`.
+
+**Slots the game reads today (drop the file in, add it to `zombies/assets/audio/manifest.json`, done):**
 
 | Slot | File(s) | Requirements | Legitimate sources |
 | --- | --- | --- | --- |
-| Zombie bodies: civilian, worker, soldier, heavy | `zombies/assets/zombies/<variant>.glb` | Binary glTF 2.0, no Draco/meshopt/KTX2. One skinned mesh, one material, ≤ 4 bone influences. Humanoid rig with Mixamo (`mixamorig:*`) or Unreal-style (`pelvis`, `spine_01`…) bone names, T- or A-pose, metres, ~1.75 m (heavy ~2.1 m), feet at origin. ≤ 8,000 triangles (heavy ≤ 12,000). Base colour + normal + ORM at 1024² or 512². Animation clips not required | Quaternius (CC0, stylised); Mixamo with your own Adobe account (do not commit the raw files to a public repo); Sketchfab CC0/CC-BY; commissioned |
-| Weapons with moving parts | `zombies/assets/weapons/<weapon id>.glb` | Barrel along −Z, +Y up, origin at the grip, real-world metres, ≤ 12,000 triangles, one 1024² PBR set. Separate rigid child nodes named `Body`, `Magazine`, `Trigger`, `Slide` or `Bolt`/`ChargingHandle`, `Pump`, `Cylinder`, `Hammer`, and empties `Muzzle`, `EjectPort`, `GripR`, `GripL` | Quaternius Ultimate Guns (CC0); OpenGameArt CC0; the CC0 "Steel Tide" M4A1 already matches this layout |
-| Environment map | `zombies/assets/env/night.hdr` | Equirectangular Radiance `.hdr`, 1024×512, ≤ 2 MB | Poly Haven (CC0), e.g. `moonless_golf`, `dikhololo_night` |
-| Zombie voices | `zombies/assets/audio/zombie/*.ogg` | Mono, 48 kHz Ogg Vorbis, ≤ 2.5 s, peaks ≤ −1 dBFS; ideally idle ×6, alert ×4, attack ×4, pain ×4, death ×4, brute roar ×2 | freesound.org (CC0 filter), OpenGameArt CC0 creature packs, your own recordings |
-| Impacts, footsteps, ambience | `zombies/assets/audio/...` | Same format; loops stereo ≤ 20 s | Kenney (CC0), freesound CC0 |
+| Zombie voices | `zombies/assets/audio/zombie/*.ogg` → `zom.<walker\|runner\|crawler\|brute\|bloater>.<growl\|moan\|breath\|attack\|pain\|death\|scream>` | Mono 48 kHz Ogg Vorbis, ≤ 2.5 s, peaks ≈ −1 dBFS, dry; 3–6 takes per event (ideally idle ×6, alert ×4, attack ×4, pain ×4, death ×4, brute roar ×2) | freesound.org (CC0 filter), OpenGameArt CC0 creature packs, your own recordings |
+| Reload / handling foley | `audio/foley/*.ogg` → `foley.magEject`, `magInsert`, `slideRack`, `slideRelease`, `boltRack`, `hammerCock`, `cylOpen`, `cylClose`, `cylSpin`, `shellInsert`, `pumpBack`, `pumpForward`, `dryFire`, `holster` | Mono, 0.05–0.6 s, close-miked, ≤ 5 ms pre-roll | freesound CC0, Kenney (CC0), your own recordings of a replica / airsoft gun |
+| Impacts and footsteps | `audio/impacts/` → `imp.flesh gore bone headshot plaster wood metal`; `audio/steps/` → `step.hard carpet wood drag` | Mono, short, dry | Kenney (CC0), freesound CC0 |
+| Ambience beds | `audio/ambience/` → `amb.roomtone`, `amb.wind`, `amb.horde` | Stereo allowed, seamless loops 6–20 s | freesound CC0, your own recordings |
+| More gunshots (optional) | `audio/guns/` → `gun.magnum`, `gun.sawed`, `gun.nailer` … or a per-weapon event via `audio.sample` in `data/weapons.js` | Mono, ≤ 1.6 s (automatics ≤ 0.9 s) | Free Firearm SFX Library (CC0, already the source of the shipped shots) |
 
-Gunshot recordings **are** being added by the overhaul itself from the Free Firearm SFX Library (CC0, licence file verified).
+Keep `audio/` under ~1.5 MB in total (the shipped shots are ~260 KB).
 
-The exact slot names and a manifest are documented in `zombies/assets/README.md` once the loaders exist.
+**Slots reserved but NOT read by the game yet** (source to this spec only if the loader below gets built):
+
+| Slot | File(s) | Requirements | Missing code | Legitimate sources |
+| --- | --- | --- | --- | --- |
+| Zombie bodies: civilian, worker, soldier, heavy | `zombies/assets/zombies/<variant>.glb` | Binary glTF 2.0, no Draco/meshopt/KTX2. One skinned mesh, one material, ≤ 4 bone influences. Humanoid rig with Mixamo (`mixamorig:*`) or Unreal-style (`pelvis`, `spine_01`…) bone names, T- or A-pose, metres, ~1.75 m (heavy ~2.1 m), feet at origin. ≤ 8,000 triangles (heavy ≤ 12,000). Base colour + normal + ORM at 1024² or 512². Animation clips not required | **The zombie GLB loader is not implemented** (`zombie/assets.js`: bone-name map, re-bind to the 18-bone rig, a second geometry path in `zombie/horde.js`); the procedural body is the only body | Quaternius (CC0, stylised); Mixamo with your own Adobe account (do not commit the raw files to a public repo); Sketchfab CC0/CC-BY; commissioned |
+| Weapons with moving parts | `zombies/assets/weapons/<weapon id>.glb` | Barrel along −Z, +Y up, origin at the grip, real-world metres, ≤ 12,000 triangles, one 1024² PBR set. Separate rigid child nodes named `Body`, `Magazine`, `Trigger`, `Slide` or `Bolt`/`ChargingHandle`, `Pump`, `Cylinder`, `Hammer`, and empties `Muzzle`, `EjectPort`, `GripR`, `GripL` | `weapon/models.js` `loadGunGlb()` maps such a file onto the parts and anchors (verified with the CC0 "Steel Tide" M4A1 in `test/guns.verify.mjs`), but nothing loads `assets/weapons/` at run time: a probe at load + a swap where `weapon/rig.js` builds held models | Quaternius Ultimate Guns (CC0); OpenGameArt CC0; the CC0 "Steel Tide" M4A1 already matches this layout |
+| Environment map | `zombies/assets/env/night.hdr` | Equirectangular Radiance `.hdr`, 1024×512, ≤ 2 MB | `HDRLoader` (vendored in `lib/three-addons/`) + PMREM in `main.js` `applyEnvironment`; today `render/mood.js` generates the map | Poly Haven (CC0), e.g. `moonless_golf`, `dikhololo_night` |
+
+Record the source and licence of anything added in `/CREDITS.md`.
 
 ## 9. Not done / needs headset testing
 
-- **Nothing has been run on a real headset.** Every visual and performance claim comes from headless Chromium with a software renderer or Meta's IWER emulator.
-- SSAO, a real bloom pass, lightmaps and multiview are not available on this platform (see section 0.3).
-- Light estimation from the real room is not available in the Quest Browser.
+**Nothing has been run on a real headset.** Every visual and performance claim comes from headless Chromium with a software renderer (SwiftShader) or Meta's IWER emulator. The checklist in 9.1 is the plan for the owner's first headset session; 9.2 lists what is not finished in code; 9.3 what the platform cannot do.
 
-- **Graphics (system 1):** passthrough look, GPU cost of the darkness/shadow/shaft stack and of the triplanar gun materials, flashlight feel, audio mix by ear — details in section 1, "Needs a headset".
-- Effect, audio-mix, texture and material tunables still live in their module files, not `zombies/data/` (section 1).
-- **Zombies (system 2):** motion feel, attack readability, GPU cost of the skinned horde, ragdoll / gib look and the creature mix need a headset (section 2, "Needs a headset").
-- The zombie GLB loader (`zombie/assets.js`: Mixamo / Unreal bone-name mapping to the 18-bone rig, skin re-bind to the canonical skeleton, fallback to the procedural body) is not built; the procedural body is the only body.
-- System 2 removed the old blob shadows: zombies are grounded only by the flashlight shadow (none on the low tier, where `quality.shadows` is 0). A cheap contact shadow may be needed over passthrough.
-- Crawlers cross a window sill by raising their ground to the sill height (no dedicated crawl-over animation); zombies do not path around furniture; corpses collide with walls and the floor only (not furniture or each other).
+### 9.1 First headset session (Quest 3, Quest Browser) — checklist
+
+Before: deploy the current `main` to an `https://` host, mark the room's doors and windows in the headset's Space Setup, and have a pen ready for the numbers (they go into section 10). The debug gallery (Settings → "Debug / test gallery", or open the page with `?debug=1`) is the tool for most of these.
+
+**A. Boot, scan, room fit** (5 min)
+- [ ] Enter mixed reality; the scan banner reports the right number of walls, doors and windows; the menu appears.
+- [ ] Gallery → World → **Room planes**: the cyan wall rectangles sit on the real walls, the orange opening frames on the real doors / windows (magenta = stand-in openings). Boards sit just outside the real frames; stations do not overlap real furniture you care about.
+- [ ] RESCAN ROOM once (the yard rebuild hitches 150–500 ms on SwiftShader: is it visible?).
+
+**B. Performance** (10 min, Performance HUD on: Settings or gallery → World)
+- [ ] Quality `auto` resolves to medium; menu idle frame vs the 13.9 ms budget; `programs +0 linked` after the scan.
+- [ ] Gallery → Zombies → SET ROUND 15 → back to the game: heavy wave. Note frame mean / p95, cpu ms, calls, triangles, governor steps ("-1" after the tier name). Expected from the harness: ~131 stereo calls, ~132k triangles per eye on medium; the GPU time is the unknown.
+- [ ] Repeat on `low` and `high` (gallery → World → Quality), and at 90 Hz (Settings → Refresh rate). Does 90 Hz get offered and held?
+- [ ] Watch for one-off hitches: first draw of each weapon / Overclock tier (model build), the first crate roll, a purchase (panel-atlas upload), the ~25 programs compiled at the end of the scan on `auto`.
+- [ ] Ten minutes of play: thermal throttling, GC pauses (12 MB/s of garbage in the emulated heavy wave).
+
+**C. Look over passthrough** (5 min)
+- [ ] Blackout Off / Dim / Dark; is Dim (0.45) the right default? Darkness edges at walls and openings, shaft cards at windows, the work-light flicker strength (comfort), the yard and its fog through the doorway, muzzle / explosion flash on the real room (Flash intensity Low / Med / High).
+- [ ] Flashlight on the barrel with real tracking; shadows on / off (gallery → World) for cost vs look; zombies are grounded only by that shadow (none on low): is a contact shadow needed?
+- [ ] Particles' point size, decals on the real floor and frames lining up.
+
+**D. Zombies** (10 min, gallery → Zombies)
+- [ ] LINE-UP frozen: scale against the real door, skin / gear look, LOD1 bodies at 1.5–3 m, the Heavy and Bloated builds. Hit-zone capsules (World) against the bodies.
+- [ ] Each type WALKING (god mode on): gait speed at 1:1, attack wind-up readability, whether the strike radius feels fair, crawler sill crossing (no dedicated animation), queueing at the openings. Time 0.25× to inspect.
+- [ ] Ragdoll next ON + a kill, CUT A LIMB, BEHEAD, corpses on the real floor, sinking (hidden by the floor occluder), gibs. Creature audio: occlusion behind boards, footsteps density.
+
+**E. Guns and hands** (10 min, gallery → Weapons, infinite ammo on)
+- [ ] One weapon per reload type (P-9 mag, Bulldog revolver, Twin Barrel break, Ripsaw pump, Warden AR, Hailstorm box, an energy cell) at tier 0 and 2: recoil amplitude, lag (3 cm / 5° limits), two-hand stiffness, shoulder pocket, haptic strength on Touch Plus.
+- [ ] Manual reloads (infinite ammo off): belt zone height, magwell / slide reach (7.5 cm), rack 3.2 cm, pump 5.5 cm, revolver flick (7 rad/s); does the one-handed dip fire by accident with the gun at the hip?
+- [ ] Hand fit: the guns sit 2.6–3.8 cm forward of the real hand in the emulator (fix deferred: one gun-space shift of ~+3 cm Z in `weapon/handling.js`, then raked grips). Arms seated / crouching; push-out next to a real wall (high / low ready); held-gun triplanar wear look; barrel heat glow.
+
+**F. Audio, comfort, lifecycle** (5 min)
+- [ ] Mix by ear: gunshot level vs creatures vs ambience beds per phase, HRTF switching clicks, reverb indoor vs yard send, board muffling.
+- [ ] Taking the headset off or opening the system menu pauses; exit and re-enter; the best round persists; nothing ever moves the camera.
+
+### 9.2 Not finished in code
+
+- **Zombie GLB loader not implemented** (section 8): the procedural body is the only body. Weapon GLBs have a mapping function (`loadGunGlb`) but no run-time slot; the environment `.hdr` slot has no loader.
+- Grounding: System 2 removed the blob shadows; zombies are grounded only by the flashlight shadow (none on low).
+- Crawlers cross a window sill by raising their ground to the sill height (no crawl-over animation); zombies do not path around furniture; corpses collide with walls and the floor only (not furniture or each other).
 - Hit capsules are the canonical skeleton's radii scaled by size; fat variants get a thicker torso only as a fallback when the exact capsules miss.
-- `ARCHITECTURE.md` still places `VARIANTS` in `data/zombies.js` (they live in `data/variants.js`) and does not list `ctx.fn.maybeDrop / hitPlank / fuseTick` (documented in `zombie/ai.js`); `assets/README.md` still says the zombie loader "arrives with the zombie-body system".
-- Bullets do not damage the boards they pass through (the player's own barricade). Props take hitscan rounds (System 5); projectiles, explosions and blades pass through them.
-- Wall holes for bullets that pass a board are drawn only where the round meets a solid surface; there is no exit hole on the far side of a board.
-- ~~A governor step-down from medium to low mid-wave recompiled lit materials~~ (fixed in system 6: the programs a step can need are compiled ahead, `XR_G_govstep` measures 0 links on the step). What a step still does not change: the horde skin shader's detail maps, the gun and glove triplanar sample counts and the texture resolution (they follow a tier chosen in the settings, never a governor step), and the render scale (fixed for the session).
-- Distant zombies (beyond `animLodNear`) carry their last pose with the root between animation updates: the body no longer steps, but a planted foot slides up to ~3 cm (runners ~8 cm) and settles back at each update. Raising `animLodFarHz` is the alternative if that reads worse in the headset.
-- Garbage: the emulated heavy wave allocates 12 MB/s (28.8 before system 6, 16 in the pre-overhaul baseline). The sampling profiler puts the first ~150 frames after a 20-zombie spawn at ~230 KB per frame of game code (ragdoll `hingeOffset` / `subStep`, anim `stageFK`, skeleton `fkRange`: numbers boxed by V8 before the optimiser takes over) and the steady state at ~50 KB per frame of game code (anim stages, `ikLimbV`, AI) plus ~30 KB per frame in three.js's own uniform setters (`setValueV3f`, `setValueM4`, out of reach without patching the library). System 6 removed the program-parameter thrash (~33 KB per frame) that three.js added every frame. The audio engine's background bake (~37 KB per frame for the first seconds after the AudioContext starts) runs before the first wave in normal play. Remaining work: find the boxed stores in the anim stages (they survive optimisation) and a longer warm-up through the real spawn path.
-- Textures are generated on the main thread at page load (about 0.5–0.7 s at medium in headless Chromium); the first crate roll of a weapon builds its display model on demand, and the first time a hand draws a weapon (or an Overclock tier) its held model is built (tens of milliseconds).
+- Bullets do not damage the boards they pass through. Props take hitscan rounds; projectiles, explosions and blades pass through them. No exit hole on the far side of a board.
+- Distant zombies (beyond `animLodNear`) carry their last pose between animation updates: a planted foot slides up to ~3 cm (runners ~8 cm). Raise `animLodFarHz` if that reads worse in the headset.
+- Garbage: 12 MB/s in the emulated heavy wave (16 in the baseline); remaining sources: boxed numbers in the anim stages / ragdoll during the first ~150 frames after a spawn, ~30 KB per frame in three.js's own uniform setters, the audio bake's first seconds.
+- Textures are generated on the main thread at load (~0.5–0.7 s at medium in headless Chromium); held gun models and crate display guns are built on first use (tens of ms).
+- Governor steps never change the horde skin detail maps, the gun / glove triplanar sample counts, texture resolution or render scale (those follow a tier chosen in the settings).
+- Merged wall racks sample their triplanar texture in room space (grain follows the room, not the gun); the crate roll still builds one display gun per step. The held gun costs one call per material (up to 6) per eye and each board is its own mesh. The panel atlas re-uploads all 19 cells on a purchase.
+- Props and dressing collide only with the floor and scanned walls; the work light hangs beside the first door whatever is there; bottles are opaque dark glass; slid corpses leave no drag marks. The yard scissor is the union of the openings in view. Ambience levels, the yard send and flicker strength were set by numbers, not by ear.
+- Effect, audio-mix, texture and material tunables still live at the top of their module files (`fx/*.js` `*_TUNING`, `core/audio.js` `AUDIO_MIX` / `GUN_LAYERS`, `render/textures.js` `RECIPES`, `render/materials.js` `LOOK`), not in `zombies/data/` (section 11 lists them).
+- Recoil from a shot reaches the muzzle on the next frame (the rounds an automatic fires within one long frame leave from one pose). Two-hand grabs need an empty hand (stick flick up). The emulator's controller poses are synthetic: belt zones and reach were exercised there, not with real arms.
+- Planned modules never split out of `main.js` (room build, stations, rounds, economy, power-ups, HUD, menu): `ARCHITECTURE.md` section 3.
+- Debug gallery: the world runs behind the page (a walking spawn can hurt you unless god mode is on) and the round spawner keeps running in a gallery-started game; on the desktop preview both hand buttons give to the one hand.
 
-- **Display guns** on the wall racks: merged into one draw call per room with a cheap LOD on low / medium and the nearest rack in full detail (system 6). The merged racks sample their one triplanar texture in room space, not gun space (the grain runs along the room's axes, not the gun's); the crate roll still builds one display gun per roll step.
-- **Guns + body (systems 3, 4):** feel of recoil / lag / haptics, reload reach distances and hand fit need a headset (sections 3 and 4). Held gun models are built on first draw (a short hitch the first time a weapon or tier is drawn). Recoil from a shot reaches the muzzle on the next frame, so the rounds an automatic fires in the same long frame leave from one pose. The hand mesh detail follows the tier, governor steps included (system 6); the glove material's sample count only follows a tier chosen in the settings. Two-hand grabs need an empty hand (stick flick up); a blade hand can still do the reload work. The emulator's controller poses are synthetic: the belt zones and the magwell / slide reach were exercised there, not with real arms.
+### 9.3 Not possible on this platform
 
-- **Environment (system 5):** props and the dressing collide only with the floor and the scanned wall planes (not furniture, stations or each other), and the work light hangs beside the first door whatever is there in the real room; bottles are opaque dark glass. Corpses that slide do not leave drag marks (only crawlers smear blood). The yard is rebuilt with every room build (150–500 ms on SwiftShader: a rescan hitches once). The scissor rectangle is the union of the openings in view, so two openings at opposite screen edges still rasterise the yard between them. Ambience levels, the yard send and the flicker strength were set by reading the numbers, not by ear or in the headset (section 5).
-
-- **Performance (system 6):** nothing was measured on a Quest; see section 6, "Needs a headset". The draw-call budget is met in the emulated heavy wave on medium, but the held gun still costs one call per material (up to 6) per eye and each board is its own mesh (planks move independently); merging those is the next step if a headset run shows the CPU submit cost matters. The station-panel atlas re-uploads every panel cell (19 × 384 × 269) when a purchase redraws them all.
-
-_More items are added as each system lands._
+- SSAO, a real bloom pass, lightmaps and multiview are not available (section 0.3); every draw call is issued once per eye.
+- Light estimation from the real room is not available in the Quest Browser; passthrough can only be dimmed, never re-lit brighter.
 
 ## 10. Frame-time and budget log
 
@@ -485,3 +527,27 @@ What SwiftShader numbers predict for a Quest 3, and what they do not:
 - **They predict** draw calls and triangles exactly (they depend on the scene, not the device; the Quest Browser has no multiview, so the XR row is the real stereo submission), program compiles during play (each one is a visible hitch on Adreno), garbage per second (every MB/s is a future GC pause on the headset's slower CPU) and the relative JS cost of update vs render between builds. The XR2 Gen 2 in a browser is several times slower than this host per thread: the 6.3 ms of JS per frame here is an unknown multiple there, so the perf HUD's "cpu" line on the headset is the number that decides whether 13.9 ms holds.
 - **They do not predict** GPU time at all: fill rate, overdraw of the darkness / fog / glow layers over passthrough, the MSAA resolve, the skin and triplanar shader cost, the shadow pass, foveation and render scale all run on a CPU rasteriser at 320×180 here ("SwiftShader ms / frame" only ranks scenes against each other). Nor thermal throttling, the compositor and passthrough cost, or 90 Hz behaviour. A headset run with the perf HUD on (or OVR Metrics) is required before any "holds 72 Hz" claim.
 - **Per-tier expectation** (section 6 table): medium is inside both budgets in the heaviest wave with headroom (~15 calls, ~150k triangles per eye), so whether the Quest holds 72 Hz there is a GPU fill / shader question the harness cannot answer; low cuts the shadow pass, a fifth of the pixels (render scale 0.8) and half the full-detail bodies again, as the governor's floor.
+
+## 11. Where every tuning value lives
+
+One table for the whole game; the per-system sections above add detail. Every file is under `zombies/`. Data files are pure (no three.js) and can be edited while the dev server runs (reload the page).
+
+| File | What it tunes |
+| --- | --- |
+| `data/weapons.js` | `WEAPONS` (21: name, kind, damage, rpm, magazine, reserve, spread, pellets, range, projectile speed / radius, price, crate flag, audio preset, notes), `MATERIAL_PEN` (penetration cost per surface), `BALLISTICS(_DEFAULT)` (penetration and range falloff per weapon), `SHOT_FX(_DEFAULT)` (barrel heat per shot, cooling, smoke and glow thresholds), `RELOAD_AUDIO` (reload event → foley, pitch, gain) |
+| `data/handling.js` | `HANDLING_CLASSES` + per-weapon `HANDLING`: recoil springs and pattern, weight / lag, two-hand and shoulder bonuses, haptics, reload type and assisted timings; `HANDLING_GLOBAL`, `RELOAD_GLOBAL` (partial mags back to the reserve, Quick Hands ×0.5, part easing). **Edited live on `tune.html`** |
+| `tune.html` / `tune.js` | Desktop weapon-handling inspector (`/zombies/tune.html`): sliders for the recoil, weight / lag, two-hand and shoulder, haptic and reload-timing fields of a chosen weapon (per-weapon overrides of `data/handling.js`), the simulated recoil response plotted; exports the edited `data/handling.js` text to paste back. Edits nothing on disk itself |
+| `data/gunModels.js` | `GUN_COMMON` (display LOD coarseness, rack sway, finishes), `GUN_MODELS` (dimensions, anchors: grip, fore-end, magwell, slide, ejection port, muzzle, stock, blade; tier finishes, heat and glow colours, `glbLength`), `PART_MOTION` (moving-part travel) |
+| `data/hands.js` | Hand shape and look, `ARMS` (IK, sleeves), `CONTROLLER`, `BLEND`, `POSES`, belt `ZONES`, `PUSH` (wall push-out, 11 cm max slide), `GUN_HOLD` (which pose holds what), `REACH` (grab / magwell / slide distances, rack and pump travel, flick rate), `segments` / `step` per hand detail |
+| `data/zombies.js` | `ZTYPES` (hp, speed, damage, scale, board damage per type), `HIT_ZONES` multipliers, `LOCOMOTION` (gait, limp chance, later-round sprinters), `ZOMBIE_ATTACKS` (attack mix), `ZOMBIE_AI` (lanes, stand-off, wall margin, board grip, queueing, climb, crowd spacing, reach, strike radius, stagger, dying time, yard fog, LOD band, power scales, blood), `ZOMBIE_VOICE`, `GIB_PHYS` |
+| `data/zombieAnim.js` | `GAITS`, `MOTION`, `LOOK` (head tracking), `ATTACKS` + key poses, `BASH`, `CLIMB`, `REACT` (hit reactions), `ANIM_LOD`, `ZONE_MULT` (per damage kind), `SEV` / `DISMEMBER` thresholds, `WOUNDS`, `GIBS`, `CORPSE` (ragdoll / fall / rest / sink) |
+| `data/variants.js` | `VARIANTS` (civilian, worker, soldier, brute = "Heavy", bloated), `TYPE_VARIANTS` (type → variant odds), skin / hair / eye palettes, `GEAR_LOOK`, `HORDE_LOOK` (skin shader), `BODY_BUILD` |
+| `data/economy.js` | `POINTS`, `PERKS`, `POWERUPS`, `DROPS`, `CRATE_PRICE`, `BENCH_PRICES`, `BENCH_MULT`, `AMMO_PRICE_FRAC`, `WALL_ORDER` (which guns hang on the walls), `DIFFICULTY`, `roundSpec` (count, hp, interval, max alive per round), `pickType` — section 9 invariants of `ARCHITECTURE.md` |
+| `data/environment.js` | `YARD` (layout, fog curve, lamps and flicker, fog / horde cards, per-tier counts), `DRESSING`, `PROPS` (counts, sizes, rigid bodies, pendulum, sounds), `AMBIENCE` (levels per phase, board damping, horde per round, reverb cut, yard send), `ENV_GAME`, `TRAIL` (crawler blood), `RACK` (near-detail distance, hysteresis) |
+| `data/quality.js` | `QUALITY` low / medium / high / ultra (render scale, foveation, shadows and map size, env map, max zombies, corpses, ragdolls, particles, decals, gibs, casings, glow sprites, shafts, darkness room, voices / HRTF / reverb, anim and body LOD, `lod0Max`, `lod1Shadow`, hand / rack detail, textures), `PERF` (auto tier per device, refresh rate, governor window and ratio) |
+| `data/tuning.js` | `MOOD` (blackout presets, grade, exposure, flashlight, environment, hemisphere / key light, shafts, dust, fx ambient, flash presets and strengths, volume steps), `FX_GAME` (wall spray, impact power, barrel heat, explosion size, board depth, station plates), `AUDIO_GAME` (casing threshold, impact gain, vocal interval, indoor reverb), `FIRE` (shots per long frame), `HANDS` (grip-vs-ray offset) |
+| `fx/particles.js` `decals.js` `debris.js` `segs.js` `impacts.js` | `PARTICLE_TUNING`, `DECAL_TUNING` (+ `DECAL_KINDS`), `DEBRIS_TUNING`, `SEG_TUNING`, `IMPACT_TUNING`: effect looks and lifetimes (still in the module files) |
+| `core/audio.js` | `AUDIO_MIX` (bus levels, voices, HRTF, reverb), `GUN_LAYERS` (per-class gunshot layers); recorded samples via `assets/audio/manifest.json` |
+| `render/textures.js` / `render/materials.js` / `render/mood.js` | `RECIPES` (procedural texture recipes), `LOOK` (material looks), darkness-shader constants (`uDarkTint`, `uLightTint`, fallback distance) |
+| `core/settings.js` | `SETTINGS_SCHEMA`: the player's settings, their allowed values and defaults (section 5 of `ARCHITECTURE.md`) |
+| `game/debug.js` / `game/debugTools.js` | Gallery layout (`SPAWN_DISTANCE` 2.5 m, limb list, weapons per page); spawn wall clearance and line-up spacing (`WALL_KEEP`, `LINEUP_GAP`), capsule colours |

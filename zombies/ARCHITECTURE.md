@@ -38,35 +38,42 @@ The framebuffer is composited over camera passthrough with **premultiplied alpha
 - Tone mapping + grade are inline (`THREE.CustomToneMapping`, installed by `installGrade(renderer)` before the first frame). UI/emissive sprites that must not be graded set `toneMapped = false`.
 - Depth-sensing occlusion stays optional and off by default (it fights with the held weapon).
 
-## 3. Directory layout (target)
+## 3. Directory layout (as built)
 
 ```
 zombies/
   index.html            page, import map, start options
-  main.js               boot, XR session, frame loop, wiring (shrinks as systems move out)
+  main.js               boot, XR session, frame loop, room build + stations, economy, projectiles, HUD, menu, wiring
   data.js               barrel re-export of data/* (kept for compatibility)
+  gfx.js                legacy procedural textures (TEX), yard portal material, fog colour, geometry merge helper
+  room.js               room-scan parsing: walls, real doors / windows, wall-mount slots (pure, unit-tested)
+  tune.html / tune.js   desktop tuning inspector for weapon handling (recoil, weight, haptics, reload timings)
   data/
-    weapons.js          WEAPONS[] stats + recoil + handling + haptics + audio + reload + ballistics
-    zombies.js          ZTYPES (gameplay), VARIANTS (visual), HIT_ZONES, LOCOMOTION, ATTACKS, ragdoll/corpse limits
-    economy.js          POINTS, PERKS, POWERUPS, prices, WALL_ORDER, DIFFICULTY, roundSpec, pickType
-    quality.js          QUALITY tiers (low/medium/high/ultra)
-    tuning.js           global feel constants (mood, grade, comfort, hands, audio mix)
+    weapons.js          WEAPONS[] stats + per-weapon overrides; MATERIAL_PEN, BALLISTICS, SHOT_FX, RELOAD_AUDIO
+    economy.js          POINTS, PERKS, POWERUPS, DROPS, prices, WALL_ORDER, DIFFICULTY (roundSpec / pickType via data.js)
+    zombies.js          ZTYPES (gameplay), HIT_ZONES, LOCOMOTION, ZOMBIE_ATTACKS, ZOMBIE_AI, ZOMBIE_VOICE, GIB_PHYS
+    variants.js         VARIANTS (visual), TYPE_VARIANTS, skin / hair / eye palettes, GEAR_LOOK, HORDE_LOOK, BODY_BUILD
+    zombieAnim.js       gaits, motion, look, attacks, bash, climb, reactions, anim LOD, zone multipliers, dismember, wounds, gibs, corpses
+    handling.js         recoil / weight / two-hand / haptics / reload type per class and per weapon (edited by tune.html)
+    gunModels.js        gun model dimensions, anchors, part motion, tier finishes, display LOD, rack sway
+    hands.js            hand shape and look, arm IK, poses, belt zones, push-out, gun holds, reach distances
+    environment.js      YARD, DRESSING, PROPS, AMBIENCE, ENV_GAME, TRAIL, RACK
+    quality.js          QUALITY tiers (low/medium/high/ultra), PERF (governor)
+    tuning.js           global feel constants: MOOD, FX_GAME, AUDIO_GAME, FIRE, HANDS
   core/
     ctx.js              shared context singleton + event emitter
     settings.js         persisted user settings (localStorage)
     quality.js          applies a tier, perf monitor, automatic governor, perf HUD data
-    audio.js            audio engine (mixer, reverb, voices, occlusion, sample slots)
+    audio.js            audio engine (mixer, reverb, voices, occlusion, sample slots); AUDIO_MIX, GUN_LAYERS
   render/
     mood.js             blackout, flashlight, flashes, room shadows, light shafts, environment, tone map + grade
-    textures.js         procedural PBR texture sets
-    materials.js        shared material factory
+    textures.js         procedural PBR texture sets (RECIPES)
+    materials.js        shared material factory (LOOK)
   fx/
-    particles.js decals.js debris.js segs.js   pooled effects
+    particles.js decals.js debris.js segs.js   pooled effects (*_TUNING at the top of each)
     impacts.js          surface-aware impact API
+    index.js            createFx: builds the pools + impacts facade (ctx.fx)
   room/
-    room.js             room-scan parsing (pure)
-    build.js            occluders, openings, barricades, glass, props, yard portal
-    stations.js         wall stations (visuals + offers)
     yard.js             night yard behind every opening (ground, fence, trees, car, dumpster, lamps, fog, horde card)
     dressing.js         opening detail: glass, splinters, nails, loose boards, rubble, floor / frame decals
     props.js            reactive props on the real floor (bottles, cans, boxes, lantern) + the swinging work light
@@ -76,15 +83,14 @@ zombies/
                         cheap display LOD on low / medium with the nearest rack swapped to full detail
   zombie/
     skeleton.js         18-bone rig, FK/IK, look-at, Verlet ragdoll, hit zones (pure)
-    body.js             procedural skinned body + gear meshes, variants
-    assets.js           GLB slot loader + retargeting to the canonical rig
+    body.js             procedural skinned body + gear meshes, variants, gib meshes
     horde.js            GPU-instanced skinned renderer + skin shader
     anim.js             locomotion, attacks, barricade/climb, reactions
-    damage.js           hit zones, wounds, dismemberment, gibs, corpses, ragdoll hand-over
-    ai.js               state machine, crowd avoidance, spawning, LOD
-    voice.js            creature audio
+    damage.js           hit zones, wounds, dismemberment, corpses, ragdoll hand-over
+    ai.js               state machine, crowd avoidance, spawning, LOD, gibs, creature voice calls
   weapon/
-    models.js           gun models with moving parts + PBR wear, GLB slots
+    models.js           gun models with moving parts + PBR wear; loadGunGlb() maps a glTF onto the same parts (API only,
+                        nothing loads assets/weapons/*.glb yet)
     handling.js         6-DOF recoil springs, weight/lag, two-hand, shoulder, haptics
     reload.js           manual/assisted reload state machines, chamber tracking
     fire.js             hitscan ballistics: penetration through boards / glass / zombies / props, range falloff
@@ -93,12 +99,15 @@ zombies/
   player/
     hands.js            hand meshes + poses, arm IK, wall push-out, belt slots
   game/
-    rounds.js economy.js powerups.js hud.js menu.js debug.js
+    debug.js            the debug / test gallery page (layout, tabs, buttons; owns no game state)
+    debugTools.js       its actions on the live game + the hit-zone capsule and room-plane debug draws (System 7)
   assets/               optional drop-in assets (see assets/README.md); the game runs without any of them
-  tune.html             desktop tuning inspector
 ```
 
-Code moves out of `main.js` system by system ("strangler"): a system's commit moves its functions into the new module and leaves `main.js` calling it.
+Not built (planned in Phase 0, still in `main.js` or absent): `room/build.js` and `room/stations.js` (room build, boards and
+wall stations are `main.js` `buildRoom` / `buildStations`), `game/rounds.js economy.js powerups.js hud.js menu.js` (all in
+`main.js`), `zombie/voice.js` (creature calls live in `zombie/ai.js` + `core/audio.js`) and `zombie/assets.js` (the zombie
+GLB loader: not implemented, the procedural body is the only body).
 
 ## 4. Shared context (`core/ctx.js`)
 
@@ -165,7 +174,7 @@ Events (emit sparingly; arguments are positional):
   `state` strings and `typeName` values are used by tests and must not change.
 - **Damage entry point** stays `ctx.fn.hurtZombie(z, amount, opts)` with `opts = { head, zone, bone, point, dir, power, hand, melee, silent, noPoints }`. `dir` and `power` now drive hit reactions, wound placement and the ragdoll impulse.
 - **Ray query** stays `ctx.fn.rayZombies(origin, dir, range, fat)` returning a reused array of reused hit records `{ z, t, head, zone, bone, px, py, pz }` sorted by `t`.
-- Hit-zone damage multipliers live in `data/zombies.js` (`HIT_ZONES`): head 2.5, torso 1, arms 0.75, legs 0.75 for bullets.
+- Hit-zone damage multipliers live in `data/zombies.js` (`HIT_ZONES`; per damage kind `data/zombieAnim.js` `ZONE_MULT`): head 2.5, torso 1, arms 0.75, legs 0.75 for bullets.
 
 ## 7. Weapons and hands
 
@@ -201,12 +210,26 @@ Voices are capped (`quality.voices`), only the nearest `quality.hrtfVoices` use 
 - Crate result chosen at purchase, delivered after 2.4 s of game time. Power-ups: 4.5% per kill during a wave, max 3 per round, 22 s life, 25 s buffs.
 - Round loop: `roundSpec`/`DIFFICULTY` formulas; states `menu/scan/intermission/wave/over`; intermission 6 s then 9 s; zombies stay outside the wall plane until the boards are gone.
 - Save data: `localStorage['breach-night-best-round']`.
-- URL params: `?bot` (self-playing desktop preview). Test hook `window.__z` keeps the fields the tests use (`G, R, zombies, hands, WEAPONS, WI, opt, menu, interact, giveWeapon, equip, newGame, applyScan, spawnZombie, THREE, scene, camera, renderer, room, alive`).
+- URL params: `?bot` (self-playing desktop preview), `?debug=1` (open the debug / test gallery at boot). Test hook `window.__z` keeps the fields the tests use (`G, R, zombies, hands, WEAPONS, WI, opt, menu, interact, giveWeapon, equip, newGame, applyScan, spawnZombie, THREE, scene, camera, renderer, room, alive`, plus `debug`, `ctx`, `settings`, `zs`, `rig`, `perf` used by the newer tests).
 - No console errors or warnings introduced.
 
-## 10. Testing
+## 10. Debug / test gallery
 
-- A static server serves the repo root on port 8766. Headless Chromium runs at ~14 fps at 1280×720 under SwiftShader and the game clamps `dt` to 50 ms, so game time runs slow: **browser tests use a 480×270 viewport** and wait on game state, not wall-clock sleeps.
-- Node: `node test/room.test.mjs`, `node test/skeleton.test.mjs`, `node test/golf.test.mjs`.
-- Browser: `test/zombies.browser.mjs` (self-play), `test/zombies.economy.mjs`, `test/xr.emulated.mjs` (IWER Quest 3 emulation with a synthetic room scan), `test/perf.measure.mjs`.
-- Every system must leave all of these passing with zero page errors.
+`game/debug.js` draws the page on the in-headset menu panel; `game/debugTools.js` implements its actions. Reached from
+Settings > "Debug / test gallery", or straight from boot with `?debug=1` (after the room scan in a headset, after "Desktop
+preview" on a computer). While the page is open the world keeps running behind it (zombies walk, bodies fall) even if the
+game is paused; the hands do not fire. Actions that need a game (spawns, round, weapons, points) start one from the menu
+and leave it paused behind the page. Session overrides live in `main.js` `dbgFlags` (`god`, `infiniteAmmo`, `timeScale`,
+`noShadows`, `blackoutOff`), are read every frame and are never saved; flashlight, perf HUD and quality are the real
+settings. `zombie/ai.js` adds `z.hold` (a gallery "frozen" spawn: stands, takes hits, never walks or attacks) and
+`zs.forceRagdoll` (one-shot: the next body is a ragdoll past the tier's cap). `window.__z.debug = { tools, page, flags }`.
+
+## 11. Testing
+
+- Dev server: `python3 -m http.server 8767` from the repo root (game at `/zombies/`). Headless Chromium runs SwiftShader
+  (a CPU rasteriser) and the game clamps `dt` to 50 ms, so game time runs slow: **browser tests use a 480×270 viewport**
+  and wait on game state, not wall-clock sleeps.
+- The suite, the commands and what each covers are listed in `/README.md` ("Tests"). Every system leaves all of them
+  passing with zero page errors.
+- XR tests drive a real WebXR session through Meta's IWER emulator (Quest 3 profile, synthetic room scan); they need
+  `node_modules/iwer` in the folder passed as their first argument.

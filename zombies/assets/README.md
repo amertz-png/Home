@@ -9,9 +9,9 @@ zombies/assets/
     guns/              recorded gunshots (shipped, CC0, see /CREDITS.md)
     zombie/            creature vocals            (empty: add your own)
     foley/ impacts/ steps/ ambience/              (empty: add your own)
-  zombies/<variant>.glb                            loader arrives with the zombie-body system
-  weapons/<weapon id>.glb                          loader arrives with the weapon-model system
-  env/night.hdr                                    loader arrives with the lighting/environment system
+  zombies/<variant>.glb                            NOT READ: no zombie GLB loader exists (procedural bodies only)
+  weapons/<weapon id>.glb                          NOT READ by the game: weapon/models.js loadGunGlb() exists, nothing calls it
+  env/night.hdr                                    NOT READ: the night environment map is generated in code
 ```
 
 ## Audio: live now
@@ -86,9 +86,20 @@ Legitimate sources:
 - Kenney (CC0)
 - your own recordings
 
-## Models and environment (loader arrives with that system)
+## Models and environment (slots reserved, not read yet)
 
-These slots are reserved. Nothing reads them until the matching system lands; the requirements come from `REALISM_OVERHAUL_PLAN.md` section 8.
+Only the audio slots above are live. The three slots below are documented so assets can be sourced to the right spec, but
+**the game does not load any of them today**:
+
+- **Zombie bodies**: there is no loader. It needs `zombie/assets.js` (GLTFLoader without Draco, a Mixamo `mixamorig:*` /
+  Unreal `pelvis, spine_01…` bone-name map onto the 18-bone rig in `zombie/skeleton.js`, `createRig({ joints })` +
+  `restCorrection`, re-binding the skin to the canonical skeleton, fallback to the procedural body) and a path in
+  `zombie/horde.js` for a second skinned geometry with the same `hordeRegion` attribute layout.
+- **Weapons**: `loadGunGlb(weaponId, url)` in `weapon/models.js` maps a glTF onto the procedural gun's parts and anchors
+  (`test/guns.verify.mjs` exercises it when `GLB=<file>` is set), but nothing in the game calls it for
+  `assets/weapons/<id>.glb` yet: it needs a probe at load and a swap in `weapon/rig.js` where held models are built.
+- **Environment map**: `render/mood.js` `makeNightEnvironmentEquirect` generates the night sky; an `.hdr` slot needs the
+  vendored `three/addons/loaders/HDRLoader.js` and a PMREM pass in `main.js` `applyEnvironment`.
 
 | Slot | Requirements |
 | --- | --- |
