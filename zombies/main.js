@@ -85,8 +85,14 @@ let roomPlanes = null;
 // the other one. Run after every room build and quality choice (new materials), at a moment that already hitches.
 // The mesh-level changes of a step (body LOD distance and count, glove / rack detail, shadow casters) need no new program.
 // Only in a headset session on 'auto' (the governor's only domain): on the Quest 'auto' is medium, so this compiles the low
-// tier's variants (~25 programs) once at the end of the room scan; the desktop preview never pays for it.
+// tier's variants once at the end of the room scan; the desktop preview never pays for it. renderer.compile walks hidden
+// objects too, so the pass also builds the medium programs of everything not drawn yet (guns, drops, effects): ~75 programs
+// in the emulated Quest 3 (95 in the session at the menu vs 35 on an explicit 'medium'), and none is built later in play.
+// The pass only issues the compiles and links: the driver finishes them in the background (KHR_parallel_shader_compile)
+// and finishPrewarm() takes each one's first use (link status, uniform and attribute locations, which would block) during
+// the menu frames that follow, a few per frame, once it reports ready. The governor cannot step before a round starts.
 // root: only that subtree (a gun model built mid-game: weapon/rig.js calls ctx.fn.prewarm with it), lit by the scene.
+const prewarmPending = new Set(); // programs pre-warmed but not used yet (finishPrewarm)
 function prewarmGovernor(root = scene) {
   if (settings.quality !== 'auto' || !renderer.xr.isPresenting) return 0; // the governor only acts in a headset session
   const i = QUALITY_ORDER.indexOf(ctx.quality.name); if (i <= 0) return 0;
@@ -96,9 +102,20 @@ function prewarmGovernor(root = scene) {
   const mats = new Set();
   for (let k = i - 1; k >= 0; k--) { const q = QUALITY[QUALITY_ORDER[k]], m = moodQ(q); if (m.shadows) m.shadows = cur.shadows; mood.setQuality(m); mood.setShafts({ pool: pool(q) }); for (const x of renderer.compile(root, camera, scene)) mats.add(x); }
   mood.setQuality(moodQ(ctx.quality)); mood.setShafts({ pool: pool(ctx.quality) }); renderer.compile(root, camera, scene);
-  // first use of a program (link status, info log, uniform and attribute locations) blocks too: do it now, not on the step
-  for (const m of mats) { const pr = renderer.properties.get(m).programs; if (pr) for (const p of pr.values()) { p.getUniforms(); p.getAttributes(); } }
+  // first use of a program (link status, info log, uniform and attribute locations) blocks: finishPrewarm takes it later
+  for (const m of mats) { const pr = renderer.properties.get(m).programs; if (pr) for (const p of pr.values()) prewarmPending.add(p); }
   return (renderer.info.programs ? renderer.info.programs.length : 0) - n0;
+}
+// Per frame: the first use of up to 4 pre-warmed programs the driver reports linked (non-blocking query with
+// KHR_parallel_shader_compile; without it isReady() is always true and this spreads the blocking link over the frames).
+function finishPrewarm() {
+  if (!prewarmPending.size) return;
+  let done = 0, checked = 0;
+  for (const p of prewarmPending) {
+    if (p.program === undefined) { prewarmPending.delete(p); continue; } // released with its material (room rebuilt)
+    if (++checked > 8 || done >= 4) break;
+    if (p.isReady()) { p.getUniforms(); p.getAttributes(); prewarmPending.delete(p); done++; }
+  }
 }
 ctx.fn.prewarm = prewarmGovernor;
 
@@ -232,7 +249,7 @@ function buildRoom(walls, openings, info) {
   roomLighting(walls);
   env.build(R); // yard, dressing, props (added to the scene, not `room`: env disposes the previous room's itself)
   ctx.emit('roomBuilt');
-  R.prewarmed = prewarmGovernor(); // programs a governor step can need, compiled now (a room build hitches anyway)
+  const pw0 = performance.now(); R.prewarmed = prewarmGovernor(); R.prewarmMs = performance.now() - pw0; // programs a governor step can need, compiled now (a room build hitches anyway)
 }
 // Blackout planes, light shafts + pools at the openings, dust in the shafts, debris wall planes, reverb room size.
 const _sx = V(), _sy = V(), _sz = V(), _sc = V(), _sm = new THREE.Matrix4(), debrisPlanes = new Float32Array(32);
@@ -485,7 +502,7 @@ const _hd = V(), HURT_SND = { gain: 1.2, pitch: 0.7 };
 function hurtPlayer(amount, from) {
   if (G.state !== 'wave' && G.state !== 'intermission') return;
   if (dbgFlags.god) return; // debug gallery: god mode
-  G.hp -= amount; G.lastHurt = time.game; vignette.material.opacity = 0.9; ctx.emit('playerHurt', amount);
+  G.hp -= amount; G.lastHurt = time.game; vignette.material.opacity = 0.9; vignette.visible = true; ctx.emit('playerHurt', amount);
   sfx.tone(160, 0.2, { slideTo: 70, gain: 0.35, type: 'sawtooth' });
   // direction: the hit lands from the attacker's side (positional thud close to the head, stronger rumble on that hand)
   let side = 0; if (from) { _hd.set(from.x - headPos.x, 0, from.z - headPos.z); const l = _hd.length(); if (l > 1e-3) { _hd.multiplyScalar(1 / l); side = headDir.z * _hd.x - headDir.x * _hd.z; } audio.impact('flesh', headPos.x + _hd.x * 0.4, headPos.y - 0.2, headPos.z + _hd.z * 0.4, HURT_SND); }
@@ -890,6 +907,7 @@ function updateGame(dt, t) {
   }
   if (G.state === 'wave' || G.state === 'intermission') { if (time.game - G.lastHurt > 5 && G.hp < G.maxHp) G.hp = Math.min(G.maxHp, G.hp + G.maxHp * 0.12 * dt); }
   vignette.material.opacity = Math.max(G.hp < G.maxHp * 0.3 && G.state !== 'over' && G.state !== 'menu' ? 0.25 + 0.1 * Math.sin(t * 6) : 0, vignette.material.opacity - dt * 1.6);
+  vignette.visible = vignette.material.opacity > 0.004; // at opacity 0 it would still blend a near full-screen quad in each eye
 }
 
 // ---- settings presets (Off / Dim / Dark, Low / Med / High, volume steps) shared by the menu and the page
@@ -1115,6 +1133,7 @@ renderer.setAnimationLoop((now, frame) => {
   sfx.setListener(cam); audio.update();
   mood.update(dt); // first: decays last frame's flashes, so a flash fired this frame is drawn at full strength
   if (scan && frame) updateScan(frame, dt);
+  finishPrewarm();
   if (G.state !== 'menu' || hands.length) {
     readInput();
     const active = (G.state === 'wave' || G.state === 'intermission');
@@ -1218,7 +1237,7 @@ async function enter(mode) {
     overlay.style.display = 'none'; G.state = 'scan'; menu.hide(); scan = { t: 0, asked: false, wait: false, session };
     G.inv = [{ wi: WI.pistol, tier: 0, ammo: 12, reserve: Infinity }, { wi: WI.machete, tier: 0, ammo: 0, reserve: 0 }]; hands.forEach((h, i) => equip(h, i ? 0 : 1));
     say('SCANNING', 'Looking for your walls, doors and windows…', 0);
-    session.addEventListener('end', () => { scan = null; clearField(); G.paused = false; G.state = 'menu'; menu.hide(); hands.forEach((h) => { h.dot.visible = false; }); overlay.style.display = ''; scene.background = PREVIEW_BG; previewEnv.visible = true; mood.setPassthrough(false); stopAllLoops(); ctx.emit('sessionEnd'); });
+    session.addEventListener('end', () => { scan = null; clearField(); G.paused = false; G.state = 'menu'; menu.hide(); hands.forEach((h) => { h.dot.visible = false; }); overlay.style.display = ''; scene.background = PREVIEW_BG; previewEnv.visible = true; mood.setPassthrough(false); stopAllLoops(); ctx.emit('sessionEnd'); if (audio.ctx) audio.ctx.suspend(); }); // ambience beds stop with the session (enter / startDesktop resume)
     session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible') pauseGame(); }); // headset taken off or system menu opened
     ctx.emit('sessionStart', mode); env.startAmbience();
   } catch (err) { statusEl.textContent = 'Could not start: ' + err.message; }
