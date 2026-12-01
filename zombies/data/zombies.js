@@ -51,7 +51,8 @@ export const ZOMBIE_AI = {
   enterFrom: 0.55, enterTo: -0.6, // walk-through (doors, crawlers): depth where entering starts / hunting begins
   enterSpeedMin: 0.5,             // m/s at least while stepping through an opening
   climbTime: 2.3, climbPerMetre: 0.9, // window climb duration: base + per metre of sill height (/ type speed factor)
-  sillDepth: 0.24, sillBack: 0.03,// assumed wall thickness and the sill centre's offset outside the scanned plane
+  sillDepth: 0.24, sillBack: 0.22,// climb sill box: depth, and its centre this far outside the scanned plane (knees stay behind the wall below the sill)
+  sillPassOut: 1.0, sillPassIn: 0.35, sillClimbRate: 1.6, // crawlers at a window: ground at sill height between these depths (x scale), m/s up/down
   speedRamp: 5,                   // 1/s: speed follows its target (no instant jumps into a sprint)
   crawlerClaw: 1.25,              // s between board hits of a crawler (it claws at the bottom boards)
   separation: 0.62, crawlSeparation: 0.85, // hunters keep their body centres this far apart (x scale)

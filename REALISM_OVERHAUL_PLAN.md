@@ -133,7 +133,7 @@ Each numbered system is one commit (or a short run of commits) so it can be reve
 - [x] **Phase 0** — audit, capability research, tech spikes, baseline metrics, this plan
 - [x] **F. Foundation** — split `zombies/main.js` into modules behind a shared context with no behaviour change; move tuning into `zombies/data/`; settings store
 - [!] **1. Graphics and rendering** — done and tested in headless Chromium and the IWER emulator; look and GPU cost need a headset (section 1)
-- [ ] **2. Zombies**
+- [!] **2. Zombies** — done and tested in headless Chromium and the IWER emulator; motion feel, attack readability and GPU cost need a headset (section 2)
 - [ ] **3. Guns**
 - [ ] **4. Player body**
 - [ ] **5. Environment polish**
@@ -188,6 +188,48 @@ Detailed per-system task lists are written in at the start of each system.
 - Audio balance by ear (nobody has listened to the mix), HRTF switching clicks, bake time on the XR2.
 - Point-size limits for particles in the Quest Browser.
 
+## 2. Zombies
+
+### What was done
+
+| Area | Result | Where |
+| --- | --- | --- |
+| System module | Everything zombie moved out of `main.js` into `zombie/ai.js` (`createZombies`): pool, spawning, AI states, crowd, animation LOD, rendering, hit queries, damage, deaths, corpses, gibs, creature audio. `main.js` keeps thin wrappers (`spawnZombie`, `rayZombies`, `hurtZombie`, `killZombie`) and registers `ctx.fn.maybeDrop`, `hitPlank`, `fuseTick` for it. The old rigid `Horde` and its colour/pose code are gone from `gfx.js` / `main.js` | `zombie/ai.js`, `main.js` |
+| Bodies | `zombie/body.js` procedural skinned body (LOD0 5,150 tris, LOD1 1,278 tris) + 6 gear layers through `zombie/horde.js`: one draw call per layer (LOD0, LOD1, each gear piece in use) sharing one bone texture; only dirty rows upload. LOD by distance (`quality.bodyLod`). Bodies, gear and gibs cast into the flashlight shadow when `quality.shadows`; `quality 'low'` drops the skin detail maps | `zombie/ai.js` `skinRow`, `setQuality` |
+| Variants | Each spawn rolls a visual variant from `TYPE_VARIANTS` (walker → civilian/worker/soldier, runner → civilian/soldier, crawler → civilian/worker with both shins gone, brute → brute, bloater → bloated with its swollen girth shape) and a per-instance look (`rollAppearance`: skin tone, pallor, clothes, gear, decay, blood, eyes, height, a missing forearm now and then). Size = type scale × rolled height, applied by a per-size rig, so hit zones, IK and the mesh agree | `data/variants.js`, `zombie/ai.js` `spawn` |
+| AI → animation | approach: shamble / limp / jog, sprint for a growing share of runners from round 6 (speed ramps, no instant sprints). bash: hands IK onto the actual board being torn (wrist grip behind the boards), WRENCH event damages that board, which bends out with the pull; crawlers claw the lowest board on a timer. enter: doors and crawlers walk through (crawlers haul over a window sill at sill height); windows with a sill (`y0 > 0.3`) use the climb (one climber per window), and the root hands back to the AI at the inside landing. hunt: locomotion toward the player with look-at, then attacks | `zombie/ai.js` `aiOutside`, `aiHunt`, `fillInput` |
+| Wall plane | Boards are now nailed across the outside of the frame. While boards remain, every joint (feet, body, head, hands) of a zombie outside is kept `wallMargin` outside the wall plane: stand-off depths per body type plus a hard per-frame clamp (audit bug #2 fixed: crawlers no longer poke through) | `zombie/ai.js` `wallExcess`, `main.js` `buildRoom` |
+| Attacks | swipe / lunge / grab / bite (armless) with the wind-up, strike, recover timings of `data/zombieAnim.js`; the player is hurt only in the strike window, and only if the striking hand (or the biting head) actually comes within reach of the player's body capsule. Stepping back during the wind-up dodges. `hurtPlayer(amount, fromPos)` keeps its signature; the direction now places the hit sound on that side and rumbles that hand harder | `zombie/ai.js` `tryStrike`, `main.js` `hurtPlayer` |
+| Hits | `rayZombies` = per-zombie bounding-sphere reject + `skeleton.rayZones` (head sphere + 15 capsules); records `{ z, t, head, zone, bone, px, py, pz }` reused, sorted without allocation. Fat rays (projectiles, chain) and fat variants fall back to a thicker torso capsule only when the exact test misses. Melee tests the blade line against the zones | `zombie/ai.js` `ray`, `bladeHit` |
+| Damage | `hurtZombie(z, amount, opts)` applies `HIT_ZONES` to bullet hits (head 2.5, torso 1, arms/legs 0.75; head kills still pay `POINTS.head`); disc / blade / beam keep their own head multipliers (`scaled`). Hits place bind-space wounds (4 slots), raise blood, drive additive hit reactions (one full reaction per frame, pellets add a quarter), stagger on heavy hits, dismember forearms / arms / shins, pop or crater heads on lethal high-power head hits; a lost shin turns the zombie into a crawler. Explosions use `registerBlast` (limbs in range) and a blast impulse. Burning (charred tint), frozen (no animation, icy tint, ×4 damage, shatters on death), chill and bolt fuses work as before; the bloater blast is unchanged | `zombie/ai.js` `hurt`, `applyHitResult`, `kill` |
+| Gibs | Severed limbs and skull pieces are a pooled `HordeGibs` layer (one draw call, `quality.gibs` cap, ring) with gravity, floor bounce, room walls, spin, a bleeding trail and a fade; blood spray at the stump | `zombie/ai.js` `addGib`, `updateGibs` |
+| Death | The live pose (with the bullet impulse at the hit point) hands over to the Verlet ragdoll (`damage.js` corpses); ragdolls beyond `quality.ragdolls` get the procedural fall. Two corpse managers: bodies inside collide with the scanned walls, bodies outside with the opening walls facing out (so nothing falls through the boards). Corpses persist up to `quality.corpses` (the oldest starts sinking early, past the cap it goes), rest 9 s, sink 2.5 s under a new depth-only floor occluder, then free their row. The zombie slot is free again after 2.6 s. Points and kills are awarded at the moment of death exactly as before | `zombie/ai.js` `startCorpse`, `updateCorpses`, `main.js` `buildRoom` |
+| Crowd | Approach lanes queue per opening and blocked zombies shuffle sideways for room; hunters keep body centres apart (crawlers further); hunters stay inside the scanned walls. Animation variation per instance (stride, phase, posture, arm carriage, limp side, handedness, speed ×0.9–1.1) | `zombie/ai.js` `blocked`, `separate`, `keepInRoom` |
+| Animation LOD | Every frame within `quality.animLodNear`, else at `animLodFarHz` with the accumulated dt (anim `lod` 1/2 beyond); climbers always full rate. The bone texture uploads only the rows that changed | `zombie/ai.js` `update` |
+| Creature audio | Per-zombie idle vocals (moan / growl outside, growl / breath close), attack wind-up vocal, pain (rate-limited), death rattle, footsteps on the WRENCH/FOOT events (floor setting indoors, muffled outside, drag for crawler hands), board tearing (thump / crack / break). Occluded behind boards / the wall while outside; the engine gives HRTF to the nearest voices | `zombie/ai.js` `vocal`, `step`, `occlusionOf` |
+| Tests | New `test/zombies.combat.mjs` (desktop preview): head / torso / arm / leg multipliers on all five variants, forearm dismemberment with a gib, shin shot → crawler on the floor, attacks hurt only in the strike window and miss when the player steps back during the wind-up, hit / head-kill / body-kill points, head pop, ragdoll corpses at rest on the floor with no NaN, corpse clean-up, and every joint of zombies outside (walkers, runners, brutes, bloaters, crawlers) staying outside the wall plane while boards remain. All earlier tests pass unchanged (`test/mood.xr.mjs` uses the kept `horde.pose` surface) | `test/zombies.combat.mjs` |
+| Debug | `window.__z.spawnVariant(variant, typeName, pos)` (inside at `pos` as a hunter, else at the nearest opening) and `__z.dismember(zIndex, bone)`; `__z.zs` is the system, `__z.horde.pose/commit` stay for the old tests | `main.js` |
+
+### Where each tuning value lives
+
+- `zombies/data/zombies.js`: `ZTYPES` (gameplay; brute scale lowered to 1.14 for the new body), `HIT_ZONES`, `LOCOMOTION` (gait per type, limp chance, later-round sprinters), `ZOMBIE_ATTACKS` (attack mix per type), `ZOMBIE_AI` (lanes, stand-off depths, wall margin, board grip, queueing, climb timing, crowd spacing, reach and strike radius, stagger, dying time, yard fog, power scales, blood gain), `ZOMBIE_VOICE` (vocal intervals, ranges, step surfaces, occlusion, gains), `GIB_PHYS`.
+- `zombies/data/zombieAnim.js`: gaits, motion, look, attack timings and key poses, bash, climb, reactions, anim LOD, zone multipliers per damage kind, dismember thresholds, wounds, gibs, corpse limits.
+- `zombies/data/variants.js`: visual variants, type → variant map, skin shader look, body build, gear look.
+- `zombies/data/quality.js`: `maxZombies`, `corpses`, `ragdolls`, `gibs`, `animLodNear`, `animLodFarHz`, `bodyLod`, `shadows`.
+- `zombies/data/tuning.js` `FX_GAME.plankDepth` is now −0.06 (boards outside the wall plane).
+
+### Zombie asset slot
+
+The procedural body is the default and the only body that ships. The GLB slot `zombies/assets/zombies/<variant>.glb` (section 8) has **no loader yet**: `zombie/assets.js` (GLTFLoader without Draco, Mixamo `mixamorig:*` / Unreal `pelvis, spine_01…` name map to the 18 bones, `createRig({ joints })` + `restCorrection`, re-binding the skin to the canonical skeleton, fallback to the procedural body when the file is missing) is listed in section 9.
+
+### Needs a headset
+
+- Motion feel at 1:1 scale: gait speeds, stagger strength, how readable the attack wind-ups are and whether the strike radius feels fair.
+- GPU cost of ~20 skinned bodies (vertex skinning from the bone texture, the skin shader) per eye with no multiview; whether `bodyLod` / `animLodNear` per tier need to come down.
+- Boards outside the wall plane: how they read against the real window/door frame over passthrough.
+- Ragdoll and gib tuning by eye; corpse sinking under the real floor (hidden by the floor occluder).
+- Creature audio mix, occlusion strength and footstep density by ear.
+
 ## 8. Assets the owner needs to source
 
 Nothing license-clean and high-detail is reachable from the build environment (only `raw.githubusercontent.com` and the npm registry are reachable). The game therefore ships with procedural models and runs with **no** external assets. Each item below is an optional drop-in that replaces the procedural version.
@@ -212,7 +254,12 @@ The exact slot names and a manifest are documented in `zombies/assets/README.md`
 
 - **Graphics (system 1):** passthrough look, GPU cost of the darkness/shadow/shaft stack and of the triplanar gun materials, flashlight feel, audio mix by ear — details in section 1, "Needs a headset".
 - Effect, audio-mix, texture and material tunables still live in their module files, not `zombies/data/` (section 1).
-- The old rigid zombie horde is still Lambert with a blob shadow; it is replaced in system 2.
+- **Zombies (system 2):** motion feel, attack readability, GPU cost of the skinned horde, ragdoll / gib look and the creature mix need a headset (section 2, "Needs a headset").
+- The zombie GLB loader (`zombie/assets.js`: Mixamo / Unreal bone-name mapping to the 18-bone rig, skin re-bind to the canonical skeleton, fallback to the procedural body) is not built; the procedural body is the only body.
+- System 2 removed the old blob shadows: zombies are grounded only by the flashlight shadow (none on the low tier, where `quality.shadows` is 0). A cheap contact shadow may be needed over passthrough.
+- Crawlers cross a window sill by raising their ground to the sill height (no dedicated crawl-over animation); zombies do not path around furniture; corpses collide with walls and the floor only (not furniture or each other).
+- Hit capsules are the canonical skeleton's radii scaled by size; fat variants get a thicker torso only as a fallback when the exact capsules miss.
+- `ARCHITECTURE.md` still places `VARIANTS` in `data/zombies.js` (they live in `data/variants.js`) and does not list `ctx.fn.maybeDrop / hitPlank / fuseTick` (documented in `zombie/ai.js`); `assets/README.md` still says the zombie loader "arrives with the zombie-body system".
 - Bullets pass through boards and hanging glass (impact effects only); real penetration arrives with the gun system.
 - Wall holes for bullets that pass a board are drawn only where the round meets a solid surface; there is no exit hole on the far side of a board.
 - A governor step-down from medium to low mid-wave switches the flashlight shadow off, which recompiles lit materials once (a visible hitch at the moment the game is already struggling).
@@ -233,5 +280,10 @@ All numbers are headless Chromium with the SwiftShader software renderer (CPU), 
 | After system 1 | desktop heavy combat, 20 zombies, LMG on full auto, **high** | 82–99 (mean 89) | 71–81k | 779 solid + 26 glow particles, 72 debris, 23 peak voices |
 | After system 1 | same, **low** (no shadows, 0.5× particles) | 68–79 (mean 74) | 38–41k | 420 solid particles, 21 peak voices |
 | After system 1 | emulated Quest 3, immersive-ar, wave (governor stepped medium → low) | 136 | 78k | mean 77.6 ms / p95 89 ms under SwiftShader at 480×270 |
+| After system 2 | desktop heavy combat, 20 skinned zombies (12 hunting inside, 8 at the openings), LMG on full auto, **high** | 57–104 (mean 79) | 227–238k (mean 236k) | all bodies LOD0 inside 9 m, shadow pass re-draws them; `zs.update` (AI + animation + skinning + corpses) 1.2 ms mean / 2.8 ms p95 of JS on this CPU; SwiftShader frame ~490 ms |
+| After system 2 | same, **medium** (Quest default) | 52–106 (mean 71) | 111–235k (mean 175k) | `zs.update` 1.0 ms mean / 1.9 ms p95; SwiftShader frame ~380 ms |
+| After system 2 | same, **low** (no shadows, no skin detail maps) | 52–90 (mean 68) | 91–114k (mean 107k) | `zs.update` 1.0 ms mean / 1.7 ms p95; SwiftShader frame ~190 ms |
+| After system 2 | medium, 20 zombies standing in view: bodies visible / all forced to LOD1 / horde hidden | 85 / 85 / 77 | 116k / 39k / 4k | SwiftShader frame 202–222 / 142 / 60 ms: the skinned horde is the dominant GPU cost under the software rasteriser and is largely vertex-bound (LOD1 halves it) |
+| After system 2 | emulated Quest 3, immersive-ar, wave (governor stepped medium → low) | 122–126 | 47–51k | mean 72.5–78.5 ms / p95 87–90 ms under SwiftShader at 480×270 (zombies mostly outside on LOD1) |
 
-fx adds at most 11 draw calls (5 pools + up to 6 debris shapes); the darkness adds 2 (room planes + fallback) plus 1 for shaft cards; the station backing plates are one merged mesh. 21–32 shader programs after a wave. Software-renderer frame time at 480×270: ~84 ms in a light round, ~170 ms with 20 zombies and the LMG on high, ~120 ms on low; real Quest numbers need the in-headset Performance HUD.
+System 2 notes: the horde draws one call per layer in use (LOD0, LOD1, each gear piece worn by someone) plus the gib layer, each doubled by the flashlight shadow pass when `quality.shadows`; a JS CPU profile of heavy combat shows the zombie code (anim, skeleton, ai) at well under 1 % of samples, the rest being rendering. Bone uploads are partial (`texSubImage2D` of the dirty rows only). fx adds at most 11 draw calls (5 pools + up to 6 debris shapes); the darkness adds 2 (room planes + fallback) plus 1 for shaft cards; the station backing plates are one merged mesh. 21–32 shader programs after a wave. Software-renderer frame time at 480×270: ~84 ms in a light round, ~170 ms with 20 zombies and the LMG on high, ~120 ms on low; real Quest numbers need the in-headset Performance HUD.

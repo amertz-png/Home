@@ -22,7 +22,7 @@ import { HordeSkinned, HordeGibs } from './horde.js?v=3';
 import { buildBody, buildGear, buildGibs, GEAR_NAMES, GIB, GIB_INFO, rollAppearance, makeShape, shapeSkinMatrices } from './body.js?v=3';
 import { VARIANTS, TYPE_VARIANTS } from '../data/variants.js?v=3';
 import { ZTYPES, HIT_ZONES, LOCOMOTION, ZOMBIE_ATTACKS, ZOMBIE_AI as AI, ZOMBIE_VOICE as VOX, GIB_PHYS } from '../data/zombies.js?v=3';
-import { ATTACKS, ANIM_LOD, BASH, CLIMB, SEV, CORPSE, REACT } from '../data/zombieAnim.js?v=3';
+import { ATTACKS, ANIM_LOD, BASH, CLIMB, SEV, REACT } from '../data/zombieAnim.js?v=3';
 import { POINTS, DIFFICULTY } from '../data/economy.js?v=3';
 import { FX_GAME, AUDIO_GAME } from '../data/tuning.js?v=3';
 
@@ -31,8 +31,7 @@ const ZONE_NAME = ['head', 'torso', 'arms', 'arms', 'legs', 'legs'];
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const alive = (z) => z.state !== 'dead' && z.state !== 'dying';
-const MAX_CORPSE_ROWS = 14, GIB_ROWS = 48, MAX_RAGDOLLS = 8;
-const TAU = Math.PI * 2;
+const MAX_CORPSE_ROWS = 14, GIB_ROWS = 48, MAX_RAGDOLLS = 8; // the largest quality tier's corpses / gibs / ragdolls
 
 function pickWeighted(table) {
   let total = 0; for (const k in table) if (typeof table[k] === 'number') total += table[k];
@@ -45,9 +44,9 @@ const SEV_OF_BONE = { 7: SEV.FOREARM_L, 8: SEV.FOREARM_L, 10: SEV.FOREARM_R, 11:
 const ZONE_OF_BONE = [1, 1, 1, 1, 0, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5];
 
 // ---------------------------------------------------------------------------------------------- scratch
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _u = new THREE.Vector3(), _p = new THREE.Vector3(), _dir = new THREE.Vector3();
-const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
-const RAY = new Float32Array(6), SKHIT = SK.createHit(), FP = new Float32Array(3), BIND = new Float32Array(3);
+const _w = new THREE.Vector3(), _u = new THREE.Vector3(), _p = new THREE.Vector3(), _dir = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q2 = new THREE.Quaternion();
+const RAY = new Float32Array(6), SKHIT = SK.createHit(), FP = new Float32Array(3);
 const VO = { gain: 1, occlusion: 0, pitch: 1 }, SO = { gain: 0.5, occlusion: 0 };
 const KO = { head: false, melee: false, noPoints: false, nuke: false, hand: null, point: null, dir: null, power: 0, blast: null, radius: 0 };
 const KPOINT = new THREE.Vector3(), KDIR = new THREE.Vector3(), KBLAST = new THREE.Vector3();
@@ -87,7 +86,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       // internals
       gait: 'shamble', cur: 0, stopDepth: 0.8, climb: 0, climbing: false, climbDur: 2.5, attack: 'swipe', struck: false, stagT: 0, animAcc: 0, animDt: 1 / 72,
       dist: 0, lod: 0, voiceT: 0, painT: 0, clawT: 0, dieT: 0, corpse: -1, cm: null, plank: null, girth: 1, shape: null, shapeInv: null, baseSpeed: 0,
-      tintB: -1, tintF: -1, reactF: -1, inside: false, attacking: false, splat: false,
+      tintB: -1, tintF: -1, reactF: -1, inside: false, attacking: false, splat: false, floorY: 0,
     });
   }
   let aliveCount = 0;
@@ -95,6 +94,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   // ---- corpses: one manager for bodies inside the room (walls keep them in), one for bodies outside (kept out)
   const cmIn = createCorpses({ ragdolls: MAX_RAGDOLLS, corpses: MAX_CORPSE_ROWS });
   const cmOut = createCorpses({ ragdolls: MAX_RAGDOLLS, corpses: MAX_CORPSE_ROWS });
+  const CMS = [cmIn, cmOut];
   const rowIn = new Int16Array(MAX_CORPSE_ROWS).fill(-1), rowOut = new Int16Array(MAX_CORPSE_ROWS).fill(-1);
   const rowFree = new Uint8Array(MAX_CORPSE_ROWS).fill(1), rowScale = new Float32Array(MAX_CORPSE_ROWS), rowShape = new Array(MAX_CORPSE_ROWS).fill(null);
   const rowOwner = new Array(MAX_CORPSE_ROWS).fill(null);
@@ -208,7 +208,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     z.climb = 0; z.climbing = false; z.attack = pickWeighted(ZOMBIE_ATTACKS[typeName] || ZOMBIE_ATTACKS.walker) || 'swipe'; z.struck = false;
     z.frozen = 0; z.chill = 0; z.burn = 0; z.slow = 0; z.fuse = 0; z.fuseDmg = 0; z.lastHand = null; z.flash = 0; z.meleeCd = 0; z.stagT = 0;
     z.voiceT = rnd(0.5, VOX.every[1]); z.painT = 0; z.clawT = AI.crawlerClaw * Math.random(); z.dieT = 0; z.corpse = -1; z.cm = null; z.plank = null;
-    z.tintB = -1; z.tintF = -1; z.reactF = -1; z.animAcc = Math.random() * 0.03; z.inside = false;
+    z.tintB = -1; z.tintF = -1; z.reactF = -1; z.animAcc = Math.random() * 0.03; z.inside = false; z.floorY = 0;
     z.fog = clamp((z.depth - AI.fogStart) / (AI.lane - AI.fogStart), 0, AI.fogMax);
     z.pos.set(op.pos.x + op.right.x * z.lat - op.n.x * z.depth, 0, op.pos.z + op.right.z * z.lat - op.n.z * z.depth);
     z.state = 'approach';
@@ -222,7 +222,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   // ================================================================================================ animation
   function fillInput(z) {
     const op = z.op, hp = ctx.headPos;
-    inp.x = z.pos.x; inp.y = 0; inp.z = z.pos.z; inp.floorY = 0; inp.facing = z.yaw;
+    inp.x = z.pos.x; inp.y = z.floorY; inp.z = z.pos.z; inp.floorY = z.floorY; inp.facing = z.yaw;
     inp.lookX = hp.x; inp.lookY = hp.y; inp.lookZ = hp.z; inp.look = z.state === 'hunt' ? 1 : 0.55;
     inp.crawl = z.crawling; inp.gait = z.crawling ? 'crawl' : z.gait; inp.severed = z.ds.severed; inp.attackHold = false; inp.attack = z.attack;
     inp.sillDepth = 0; inp.planks = 0; inp.climb = 0; inp.lod = z.lod;
@@ -244,7 +244,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   }
   function poseNow(z) { // immediate pose at the current state (spawn, tests)
     fillInput(z); animate(z.anim, z.rig, z.pose, inp, 0); z.anim.events = 0;
-    skinRow(z.i, z.rig, z.pose, z.scale, z.shape); updatePoints(z);
+    skinRow(z.i, z.rig, z.pose, z.scale, z.shape); updatePoints(z); horde.setParam(z.i, 3, z.fog);
   }
 
   // signed distance (into the room) of the zombie's most forward point from its opening's wall plane
@@ -372,11 +372,15 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       const sill = op.y0 > 0.3 && !z.crawling;
       if (!sill) {
         z.lat *= 1 - Math.min(1, dt * 3);
+        if (op.y0 > 0.05) { // a crawler hauls itself over the window sill: its ground rises to the sill while it passes the wall
+          const want = z.depth < AI.sillPassOut * z.scale && z.depth > -AI.sillPassIn * z.scale ? op.y0 : 0;
+          z.floorY += clamp(want - z.floorY, -AI.sillClimbRate * dt, AI.sillClimbRate * dt);
+        }
         const b = blocked(z, op, 0.9);
         target = b || stopped ? 0 : Math.max(AI.enterSpeedMin, spd);
         z.cur += (target - z.cur) * Math.min(1, dt * AI.speedRamp);
         z.depth -= z.cur * dt;
-        if (z.depth <= AI.enterTo * z.scale) { z.state = 'hunt'; z.inside = true; }
+        if (z.depth <= AI.enterTo * z.scale && z.floorY <= 0.001) { z.state = 'hunt'; z.inside = true; z.floorY = 0; }
       } else if (!z.climbing) {
         const start = AI.sillBack + CLIMB.standOff * z.scale;
         const busy = op.climber && op.climber !== z && op.climber.state === 'enter' && op.climber.climbing;
@@ -653,20 +657,20 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   }
   function sinkOldest() {
     let bs = null, bb = Infinity;
-    for (const cm of [cmIn, cmOut]) for (const s of cm.slots) if (s.active && s.phase === CPHASE.REST && s.born < bb) { bb = s.born; bs = s; }
+    for (const cm of CMS) for (const s of cm.slots) if (s.active && s.phase === CPHASE.REST && s.born < bb) { bb = s.born; bs = s; }
     if (bs) { bs.phase = CPHASE.SINK; bs.t = 0; }
   }
   function freeRow(r) { horde.setVisible(MAXZ + r, false); rowFree[r] = 1; rowOwner[r] = null; }
   function retireOldest() {
     let best = -1, bc = null, bb = Infinity;
-    for (const cm of [cmIn, cmOut]) for (let c = 0; c < cm.slots.length; c++) { const s = cm.slots[c]; if (!s.active) continue; const score = s.born - (s.phase === CPHASE.SINK ? 1e6 : s.phase === CPHASE.REST ? 1e3 : 0); if (score < bb) { bb = score; best = c; bc = cm; } }
+    for (const cm of CMS) for (let c = 0; c < cm.slots.length; c++) { const s = cm.slots[c]; if (!s.active) continue; const score = s.born - (s.phase === CPHASE.SINK ? 1e6 : s.phase === CPHASE.REST ? 1e3 : 0); if (score < bb) { bb = score; best = c; bc = cm; } }
     if (!bc) return false;
     const rows = bc === cmIn ? rowIn : rowOut;
     corpseRelease(bc, best); if (rows[best] >= 0) { freeRow(rows[best]); rows[best] = -1; }
     return true;
   }
   function updateCorpses(dt) {
-    for (const cm of [cmIn, cmOut]) {
+    for (const cm of CMS) {
       const rows = cm === cmIn ? rowIn : rowOut, walls = cm === cmIn ? wallsIn : wallsOut, nw = cm === cmIn ? nIn : nOut;
       const nr = corpseUpdate(cm, dt, AI.corpseWalls ? walls : null, AI.corpseWalls ? nw : 0);
       for (let k = 0; k < nr; k++) { const c = cm.released[k]; if (rows[c] >= 0) { freeRow(rows[c]); rows[c] = -1; } }
@@ -713,7 +717,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     g.c.copy(g.c0); g.v.set(vx, vy, vz); g.q.identity(); g.w.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(GIB_PHYS.spin);
     g.type = type; g.age = 0; g.life = GIB_PHYS.life * (0.8 + Math.random() * 0.4); g.r = Math.max(0.03, info.radius * z.scale * 0.45); g.active = true; g.asleep = false; g.bleed = 1.2;
     g.inside = !z.op || (g.c.x - z.op.pos.x) * z.op.n.x + (g.c.z - z.op.pos.z) * z.op.n.z > 0;
-    gibs.copyLook(k, horde, z.i); gibs.setVisible(k, true);
+    gibs.copyLook(k, horde, z.i); gibs.setParam(k, 3, g.inside ? 0 : z.fog); gibs.setVisible(k, true);
     gibMatrix(g, k, 1);
   }
   function gibMatrix(g, k, scale) {
@@ -747,7 +751,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   // ================================================================================================ misc
   function clear() {
     for (let i = 0; i < MAXZ; i++) { const z = zombies[i]; z.state = 'dead'; z.cm = null; z.corpse = -1; z.climbing = false; z.attacking = false; horde.setVisible(i, false); }
-    for (const cm of [cmIn, cmOut]) for (let c = 0; c < cm.slots.length; c++) corpseRelease(cm, c);
+    for (const cm of CMS) for (let c = 0; c < cm.slots.length; c++) corpseRelease(cm, c);
     rowIn.fill(-1); rowOut.fill(-1); for (let r = 0; r < MAX_CORPSE_ROWS; r++) freeRow(r);
     for (let k = 0; k < GIB_ROWS; k++) { gibPool[k].active = false; gibs.setVisible(k, false); }
     if (ctx.R) for (const op of ctx.R.openings) { op.climber = null; for (const p of op.planks) { p.pull = 0; p.jolt = 0; } }
