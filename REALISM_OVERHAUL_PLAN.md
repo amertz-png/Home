@@ -460,11 +460,13 @@ Record the source and licence of anything added in `/CREDITS.md`.
 
 ## 9. Not done / needs headset testing
 
+**Deployed:** commit `bf01e39` is live on the `gh-pages` branch at https://amertz-png.github.io/Home/zombies/ (Pages deployment succeeded 2026-12-01; checked beforehand that the committed tree loads under a `/Home/` sub-path with no errors or missing files). The previous version is preserved on branch `backup/pre-realism-overhaul`.
+
 **Nothing has been run on a real headset.** Every visual and performance claim comes from headless Chromium with a software renderer (SwiftShader) or Meta's IWER emulator. The checklist in 9.1 is the plan for the owner's first headset session; 9.2 lists what is not finished in code; 9.3 what the platform cannot do.
 
 ### 9.1 First headset session (Quest 3, Quest Browser) — checklist
 
-Before: deploy the current `main` to an `https://` host, mark the room's doors and windows in the headset's Space Setup, and have a pen ready for the numbers (they go into section 10). The debug gallery (Settings → "Debug / test gallery", or open the page with `?debug=1`) is the tool for most of these.
+Before: open https://amertz-png.github.io/Home/zombies/ (already deployed), mark the room's doors and windows in the headset's Space Setup, and have a pen ready for the numbers (they go into section 10). The debug gallery (Settings → "Debug / test gallery", or open the page with `?debug=1`) is the tool for most of these.
 
 **A. Boot, scan, room fit** (5 min)
 - [ ] Enter mixed reality; the scan banner reports the right number of walls, doors and windows; the menu appears.
