@@ -170,8 +170,11 @@ for (const q of ['low', 'medium', 'high', 'ultra']) {
     z.newGame(); out.wearAfterNew = Math.max(...z.R.openings.flatMap((o) => o.planks.map((p) => p.wear))); out.propsHome = e.props.list.every((p) => p.kind === 'work' || p.alive);
     // the yard draw is scissored to the openings on screen: looking up at the ceiling from the middle of the room draws none of it
     let cx = 0, cz = 0; for (const w2 of z.R.walls) { cx += w2.c.x / z.R.walls.length; cz += w2.c.z / z.R.walls.length; } z.camera.position.set(cx, 1.5, cz); z.look.yaw = 0; z.look.pitch = 1.4;
+    await frame(); await frame(); await frame(); out.culledUp = !e.yard.group.visible;
+    // looking at one opening from the middle of the room: the yard draws, scissored to a part of the screen
+    const o0 = z.R.openings[0]; z.look.yaw = Math.atan2(-(o0.pos.x - cx), -(o0.pos.z - cz)); z.look.pitch = -0.1;
     await frame(); await frame(); const gl = z.renderer.getContext(), ground = e.yard.meshes.ground; let box = null; const f0 = ground.onBeforeRender; ground.onBeforeRender = (r, sc, cam) => { f0(r, sc, cam); box = Array.from(gl.getParameter(gl.SCISSOR_BOX)); };
-    await frame(); ground.onBeforeRender = f0; out.wallScissor = box; out.scissorOff = !gl.isEnabled(gl.SCISSOR_TEST);
+    await frame(); ground.onBeforeRender = f0; out.openingScissor = box; out.full = [gl.drawingBufferWidth, gl.drawingBufferHeight]; out.scissorOff = !gl.isEnabled(gl.SCISSOR_TEST);
     return out; });
   const fogWant = await ev(async (d) => (await import('/zombies/room/yard.js?v=3')).yardFogAmount(d, 1), g.fogNow[0]);
   console.log('  game:', JSON.stringify(g), 'fog want', fogWant.toFixed(3));
@@ -181,9 +184,10 @@ for (const q of ['low', 'medium', 'high', 'ultra']) {
   assert.ok(Math.abs(g.fogNow[1] - Math.min(0.95, fogWant)) < 0.03, `zombie fog follows the yard curve (${g.fogNow[1]} vs ${fogWant})`);
   assert.ok(g.oldYardGone && g.rebuilt && g.sceneDelta === 0, 'a rebuild disposes the old yard / dressing / props');
   assert.ok(g.wearAfterNew === 0 && g.propsHome, 'new game resets board wear and props');
-  assert.ok(g.wallScissor && g.wallScissor[2] * g.wallScissor[3] === 0 && g.scissorOff, `no yard drawn when no opening is in view (scissor ${g.wallScissor}), scissor test restored`);
+  assert.ok(g.culledUp, 'no opening near the view (looking at the ceiling): the yard is not drawn');
+  assert.ok(g.openingScissor && g.openingScissor[2] * g.openingScissor[3] > 0 && g.openingScissor[2] * g.openingScissor[3] < 0.8 * g.full[0] * g.full[1] && g.scissorOff, `one opening in view: the yard is scissored to part of the screen (${g.openingScissor} of ${g.full}), scissor test restored`);
   assert.deepEqual(errs, [], 'no page errors in the game');
-  ok('game integration: props hook, board wear + dressing, zombie fog, rebuild / new game, scissor');
+  ok('game integration: props hook, board wear + dressing, zombie fog, rebuild / new game, yard cull + scissor');
   await pg.close();
 }
 await b.close();

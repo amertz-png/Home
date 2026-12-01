@@ -1044,6 +1044,7 @@ renderer.setAnimationLoop((now, frame) => {
   if (banner.mesh.visible && (bannerGame ? time.game : t) > bannerUntil) banner.mesh.visible = false;
   env.update(dt, t); // yard lamps / fog, dressing, props, ambience phase + boards (also in the menu)
   updateLighting(dt); updatePerfHud(t);
+  env.cull(renderer.xr.isPresenting ? renderer.xr.getCamera() : camera); // no opening near the view: the yard is skipped
   zs.render(renderer); // dirty bone rows and instance lists go to the GPU
   renderer.render(scene, camera);
   qualityFrame(raw);

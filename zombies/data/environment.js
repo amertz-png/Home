@@ -270,8 +270,9 @@ export const ENV_GAME = {
   cardboardPen: 0.25,        // penetration energy a round loses through a cardboard box (bottles: MATERIAL_PEN.glass, cans / lantern: .prop)
   boardKick: 0.6,            // work-light swing strength per unit of board damage (a board hit near the light; 1 = a broken board)
   ambienceRetry: 2,
-  scissor: { on: true, margin: 0.12, near: 0.02 }, // yard draws are scissored to the openings' screen rectangle (margin: metres
-                             // around each opening for the frame; near: corners closer than this to the eye = no rectangle)          // seconds between attempts to start the ambience beds (waits for the AudioContext + the bake)
+  scissor: { on: true, margin: 0.12, near: 0.02, cullPad: 1.4 }, // yard draws are scissored to the openings' screen rectangle
+                             // (margin: metres around each opening for its frame; near: clip distance of the test); with no
+                             // opening inside +-cullPad NDC (padded: the XR test uses last frame's pose) the yard is not drawn          // seconds between attempts to start the ambience beds (waits for the AudioContext + the bake)
   flicker: {                 // the swinging work light flickers: each bright stutter lifts the room's darkness (mood.flash)
     flash: 0.22,             // flash amount at full flicker level (x settings.flash)
     life: 0.09,              // seconds each stutter takes to decay

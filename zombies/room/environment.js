@@ -64,11 +64,12 @@ export function createEnvironment({ scene, materials, fx, audio, mood, settings,
   // large ground / fence triangles behind the real walls.
   const _cl = new Float32Array(12), _sv = new THREE.Vector4(), _sr = new THREE.Vector4(), _sp = new THREE.Vector3(), _sm = new THREE.Matrix4();
   const sc = { cam: null, frame: -1 }, S = ENV_GAME.scissor;
-  function scissorRect(renderer, cam) {
-    const fr = renderer.info.render.frame; if (sc.cam === cam && sc.frame === fr) return; sc.cam = cam; sc.frame = fr;
-    renderer.getCurrentViewport(_sv); _sm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  const box = [0, 0, 0, 0];
+  // NDC rectangle of the openings (with their frames) seen by `cam`, each clipped to the near plane and to +-lim; false = none
+  function openingsBox(cam, lim) {
+    _sm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; const e = _sm.elements, C = _cl;
-    for (let i = 0; i < R.openings.length; i++) { // each opening's quad (with its frame) clipped to the near plane, projected
+    for (let i = 0; i < R.openings.length; i++) {
       const op = R.openings[i], hw = op.w / 2 + S.margin, ya = Math.max(0, op.y0 - S.margin), yb = op.y0 + op.h + S.margin; let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity;
       for (let k = 0; k < 4; k++) { // corners in order around the quad: clip-space x, y, w
         const u = k === 0 || k === 3 ? -hw : hw, y = k < 2 ? ya : yb, px = op.pos.x + op.right.x * u, pz = op.pos.z + op.right.z * u;
@@ -78,18 +79,26 @@ export function createEnvironment({ scene, materials, fx, audio, mood, settings,
         const a = k * 3, b = ((k + 1) & 3) * 3, wa = C[a + 2], wb = C[b + 2];
         if (wa >= S.near) { const nx = C[a] / wa, ny = C[a + 1] / wa; if (nx < a0) a0 = nx; if (nx > a1) a1 = nx; if (ny < b0) b0 = ny; if (ny > b1) b1 = ny; }
         if ((wa >= S.near) !== (wb >= S.near)) { // the edge crosses the near plane: add the crossing point
-          const t = (S.near - wa) / (wb - wa), cx = C[a] + (C[b] - C[a]) * t, cy = C[a + 1] + (C[b + 1] - C[a + 1]) * t, nx = cx / S.near, ny = cy / S.near;
+          const t = (S.near - wa) / (wb - wa), nx = (C[a] + (C[b] - C[a]) * t) / S.near, ny = (C[a + 1] + (C[b + 1] - C[a + 1]) * t) / S.near;
           if (nx < a0) a0 = nx; if (nx > a1) a1 = nx; if (ny < b0) b0 = ny; if (ny > b1) b1 = ny;
         }
       }
-      a0 = Math.max(-1, a0); b0 = Math.max(-1, b0); a1 = Math.min(1, a1); b1 = Math.min(1, b1); // this opening on screen
+      a0 = Math.max(-lim, a0); b0 = Math.max(-lim, b0); a1 = Math.min(lim, a1); b1 = Math.min(lim, b1); // this opening on screen
       if (a1 > a0 && b1 > b0) { if (a0 < x0) x0 = a0; if (a1 > x1) x1 = a1; if (b0 < y0) y0 = b0; if (b1 > y1) y1 = b1; }
     }
-    if (!(x1 > x0 && y1 > y0)) { _sr.set(0, 0, 0, 0); return; } // no opening in view: the yard draws nothing
+    box[0] = x0; box[1] = y0; box[2] = x1; box[3] = y1; return x1 > x0 && y1 > y0;
+  }
+  function scissorRect(renderer, cam) {
+    const fr = renderer.info.render.frame; if (sc.cam === cam && sc.frame === fr) return; sc.cam = cam; sc.frame = fr;
+    if (!openingsBox(cam, 1)) { _sr.set(0, 0, 0, 0); return; } // no opening in view: the yard draws nothing
+    renderer.getCurrentViewport(_sv); const [x0, y0, x1, y1] = box;
     const px0 = Math.floor(_sv.x + (x0 * 0.5 + 0.5) * _sv.z) - 1, py0 = Math.floor(_sv.y + (y0 * 0.5 + 0.5) * _sv.w) - 1;
     const px1 = Math.ceil(_sv.x + (x1 * 0.5 + 0.5) * _sv.z) + 1, py1 = Math.ceil(_sv.y + (y1 * 0.5 + 0.5) * _sv.w) + 1;
     _sr.set(Math.max(_sv.x, px0), Math.max(_sv.y, py0), 0, 0); _sr.z = Math.min(_sv.x + _sv.z, px1) - _sr.x; _sr.w = Math.min(_sv.y + _sv.w, py1) - _sr.y;
   }
+  // before the frame is drawn: no opening anywhere near the view (both eyes: the XR camera's union frustum, last frame's
+  // pose, so the test is padded) = the yard's draw calls are skipped altogether
+  function cull(cam) { if (yard) yard.group.visible = !S.on || !R || openingsBox(cam, S.cullPad); }
   function scissorOn(renderer, scene_, cam) {
     if (!S.on || !R) return; scissorRect(renderer, cam);
     renderer.state.scissor(_sr); renderer.state.setScissorTest(true);
@@ -188,7 +197,7 @@ export function createEnvironment({ scene, materials, fx, audio, mood, settings,
   }
 
   return {
-    build, update, setQuality, clear, rayProps, hitProp, boardHit, plankBroken, repaired, startAmbience, dispose: disposeModules,
+    build, update, cull, setQuality, clear, rayProps, hitProp, boardHit, plankBroken, repaired, startAmbience, dispose: disposeModules,
     get yard() { return yard; }, get dressing() { return dressing; }, get props() { return props; }, get phase() { return amb.phase; }, get ambience() { return amb; },
   };
 }

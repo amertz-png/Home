@@ -56,8 +56,12 @@ await ev(() => {
 });
 const grab = (probe, afterShot) => ev(([p, s]) => window.__grab(p, s), [probe || null, !!afterShot]);
 // --- 1. blackout over the real room: flashlight off, no shafts or pools, nothing firing
-await ev(() => { const z = window.__z; z.settings.set('flashlight', false); z.settings.set('flash', 1); z.mood.setBlackout(0.45, 0); z.mood.setShafts({ intensity: 0, pool: 0 }); z.menu.hide(); });
+// (System 5's dressing puts dust / blood / scuff decals on the real floor and frames, plain alpha blending that darkens the
+// real room on purpose, and the work light and lantern throw warm pools on it: both are hidden for this measurement of the
+// bare, unlit blackout)
+await ev(() => { const z = window.__z; z.settings.set('flashlight', false); z.settings.set('flash', 1); z.mood.setBlackout(0.45, 0); z.mood.setShafts({ intensity: 0, pool: 0 }); z.menu.hide(); if (z.env && z.env.dressing) { z.env.dressing.group.visible = false; z.env.props.group.visible = false; } });
 await frames(4); const c1 = await grab(); console.log('1 blackout:', JSON.stringify(c1));
+await ev(() => { const z = window.__z; if (z.env && z.env.dressing) { z.env.dressing.group.visible = true; z.env.props.group.visible = true; } });
 assert.equal(c1.A, 115); assert.ok(c1.fracAtA > 0.97, `real-room pixels sit at the blackout alpha (${(c1.fracAtA * 100).toFixed(1)} %)`); assert.ok(c1.fracDarkAtA > 0.97, 'with rgb ~ 0');
 await pg.screenshot({ path: OUT + '/mood-xr-1-blackout.png' });
 // --- 2. a virtual object writes alpha 255
