@@ -1191,11 +1191,13 @@ const BASES = {
   wood: (n) => triplanar(materials.frameWood(), GUN_COMMON.triScale.wood, { samples: n }),
   brass: (n) => triplanar(materials.brass(), GUN_COMMON.triScale.brass, { samples: n }),
 };
-const V_PARS = 'attribute float gunHeat;\nvarying float vGunHeat;\nvarying vec3 vGunPos;\nvarying vec3 vGunNrm;\n';
+const V_PARS = 'attribute float gunHeat;\nvarying float vGunHeat;\n'; // gun-space position / normal: the triplanar base's vTriPos / vTriNrm (no extra varyings)
 const V_PARS_D = 'attribute vec3 gunPbr;\nvarying vec3 vGunPbr;\n';
 const F_PARS = /* glsl */`
 uniform float uGunHeat; uniform float uGunBare; uniform float uGunAlbMax; uniform vec4 uGunRough; uniform vec4 uGunFx; uniform vec3 uGunEtch; uniform vec3 uGunFinA; uniform vec3 uGunFinB; uniform vec3 uGunHeatC; uniform vec4 uGunHeatK;
-varying float vGunHeat; varying vec3 vGunPos; varying vec3 vGunNrm;
+varying float vGunHeat; uniform float uTriScale;
+#define vGunPos ( vTriPos / uTriScale )
+#define vGunNrm vTriNrm
 float gunHash( vec3 p ) { p = fract( p * 0.3183099 + 0.1 ); p *= 17.0; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
 float gunNoise( vec3 x ) { vec3 i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f );
   return mix( mix( mix( gunHash( i ), gunHash( i + vec3( 1, 0, 0 ) ), f.x ), mix( gunHash( i + vec3( 0, 1, 0 ) ), gunHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
@@ -1273,7 +1275,7 @@ function litMaterial(key, n, U, display) {
       f = swap(f, '#include <common>', '#include <common>\nvarying vec3 vGunPbr;\n'); f = swap(f, '#include <emissivemap_fragment>', F_DISPLAY);
     } else {
       for (const k in U) shader.uniforms[k] = U[k];
-      v = swap(v, '#include <common>', `#include <common>\n${V_PARS}`); v = swap(v, '#include <begin_vertex>', '#include <begin_vertex>\nvGunHeat = gunHeat; vGunPos = position; vGunNrm = normal;');
+      v = swap(v, '#include <common>', `#include <common>\n${V_PARS}`); v = swap(v, '#include <begin_vertex>', '#include <begin_vertex>\nvGunHeat = gunHeat;');
       shader.uniforms.uGunBare = { value: GUN_COMMON.bareWear[key] || 0 };
       shader.uniforms.uGunAlbMax = { value: GUN_COMMON.albedoMax[key] != null ? GUN_COMMON.albedoMax[key] : 10 };
       const rf = GUN_COMMON.flatten[key]; shader.uniforms.uGunRough = { value: rf ? new THREE.Vector4(...rf) : new THREE.Vector4(0.5, 0, 1, 0) };
