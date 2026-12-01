@@ -80,9 +80,11 @@ let roomPlanes = null;
 // room shadows), so a mid-wave step links nothing. Each material keeps every program it has used, so the step just picks
 // the other one. Run after every room build and quality choice (new materials), at a moment that already hitches.
 // The mesh-level changes of a step (body LOD distance and count, glove / rack detail, shadow casters) need no new program.
+// Only in a headset session on 'auto' (the governor's only domain): on the Quest 'auto' is medium, so this compiles the low
+// tier's variants (~25 programs) once at the end of the room scan; the desktop preview never pays for it.
 // root: only that subtree (a gun model built mid-game: weapon/rig.js calls ctx.fn.prewarm with it), lit by the scene.
 function prewarmGovernor(root = scene) {
-  if (settings.quality !== 'auto') return 0;
+  if (settings.quality !== 'auto' || !renderer.xr.isPresenting) return 0; // the governor only acts in a headset session
   const i = QUALITY_ORDER.indexOf(ctx.quality.name); if (i <= 0) return 0;
   const n0 = renderer.info.programs ? renderer.info.programs.length : 0;
   const pool = (q) => (q.shafts > 0 ? MOOD.shaftPool : 0); // the shaft pools' opening count is a darkness-shader define
@@ -294,8 +296,15 @@ const panelAtlas = (() => {
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false }); mat.name = 'stationPanels';
   shared.add(tex); shared.add(mat);
-  return { tex, mat, pw, ph, W: c.width, H: c.height, cell: (i) => new THREE.Vector2((i % PANEL.cols) * pw, (Math.floor(i / PANEL.cols)) * ph) };
+  return { tex, mat, pw, ph, W: c.width, H: c.height, cell: (i) => new THREE.Vector2((i % PANEL.cols) * pw, (Math.floor(i / PANEL.cols)) * ph), pending: [] };
 })();
+// Once per frame, before rendering: every panel redrawn since the last frame goes into the atlas (one texSubImage2D per
+// panel) and the mip chain is rebuilt once (a purchase redraws all 19 panels: one mip rebuild, not 19).
+function flushPanels() {
+  const A = panelAtlas, n = A.pending.length; if (!n) return;
+  for (let i = 0; i < n; i++) { const p = A.pending[i]; A.tex.mipmapsAutoUpdate = i === n - 1; renderer.copyTextureToTexture(p.tex, A.tex, null, p.cell); p.queued = false; }
+  A.tex.mipmapsAutoUpdate = true; A.pending.length = 0;
+}
 function buildStations(slots) {
   const order = WALL_ORDER.slice(0, slots.length), plates = [], quads = [], rackList = [];
   order.forEach((key, i) => {
@@ -303,7 +312,7 @@ function buildStations(slots) {
     const g = new THREE.Group(); basis(g, right, n, s.x + n.x * 0.012, s.y, s.z + n.z * 0.012); room.add(g);
     const panel = makePanel(PANEL.w, PANEL.h, PANEL.ppm, { transparent: true }), cell = panelAtlas.cell(i), A = panelAtlas;
     panel.mesh.geometry.dispose(); panel.mesh.material.dispose(); panel.mesh = null; // drawn through the atlas quad below
-    panel.dirty = () => renderer.copyTextureToTexture(panel.tex, A.tex, null, cell);
+    panel.cell = cell; panel.queued = false; panel.dirty = () => { if (!panel.queued) { panel.queued = true; A.pending.push(panel); } };
     const q = new THREE.PlaneGeometry(PANEL.w, PANEL.h), uv = q.attributes.uv; // cell in the atlas (flipY: canvas top = high v)
     for (let k = 0; k < uv.count; k++) uv.setXY(k, (cell.x + uv.getX(k) * A.pw) / A.W, (cell.y + uv.getY(k) * A.ph) / A.H);
     quads.push(q.translate(0, 0, 0.012).applyMatrix4(g.matrix));
@@ -321,6 +330,7 @@ function buildStations(slots) {
     R.stations.push(st);
   });
   if (plates.length) { const pm = new THREE.Mesh(merge(plates), plateMat); pm.receiveShadow = true; room.add(pm); }
+  panelAtlas.pending.length = 0; // a rebuilt room's panels replace any not yet copied
   if (quads.length) { const pq = new THREE.Mesh(merge(quads), panelAtlas.mat); pq.name = 'stationPanels'; room.add(pq); R.panelMesh = pq; for (const q of quads) q.dispose(); } else R.panelMesh = null;
   racks.build(rackList); R.racks = racks;
   R.stations.forEach(drawStation);
@@ -1101,6 +1111,7 @@ renderer.setAnimationLoop((now, frame) => {
   updateLighting(dt); updatePerfHud(t);
   env.cull(renderer.xr.isPresenting ? renderer.xr.getCamera() : camera); // no opening near the view: the yard is skipped
   zs.render(renderer); // dirty bone rows and instance lists go to the GPU
+  flushPanels(); // station panels redrawn this frame -> the panel atlas
   renderer.render(scene, camera);
   qualityFrame(raw, performance.now() - cpu0);
 });
