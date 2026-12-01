@@ -243,9 +243,9 @@ export function createCorpses(opts = {}) {
   for (let i = 0; i < o.ragdolls; i++) cm.ragdolls.push(SK.createRagdoll());
   for (let i = 0; i < o.corpses; i++) {
     cm.slots.push({ active: false, phase: 0, tag: null, rig: null, pose: SK.createPose(), t: 0.5, fade: 0.5, dirty: false,
-      rd: -1, born: 0.5, baseY: 0.5, fx: 0.5, fz: 0.5, q0: new Float32Array(72), hip0: new Float32Array(3) });
+      rd: -1, born: 0.5, baseY: 0.5, fallY: 0.5, fx: 0.5, fz: 0.5, q0: new Float32Array(72), hip0: new Float32Array(3) });
   }
-  for (const s of cm.slots) { s.t = 0; s.fade = 0; s.born = 0; s.baseY = 0; s.fx = 0; s.fz = 0; }
+  for (const s of cm.slots) { s.t = 0; s.fade = 0; s.born = 0; s.baseY = 0; s.fallY = 0; s.fx = 0; s.fz = 0; }
   return cm;
 }
 
@@ -290,7 +290,8 @@ export function corpseStart(cm, rig, pose, dt, px, py, pz, dx, dy, dz, power, ta
     const sy = Math.sin(s.pose.yaw), cy = Math.cos(s.pose.yaw);
     let fx = 0, fz = -1; // default: backwards
     if (hl > 0.1) { fz = (dx * sy + dz * cy) / hl; fx = (dx * cy - dz * sy) / hl; }
-    s.fx = fx; s.fz = fz; s.baseY = s.pose.pos[1];
+    // it falls to the ground (y 0) even when it died above it (a crawler on a window sill)
+    s.fx = fx; s.fz = fz; s.fallY = Math.max(0, s.pose.pos[1]); s.baseY = 0;
     s.pose.pitch = 0; s.pose.roll = 0;
   }
   return idx;
@@ -325,7 +326,7 @@ function fallPose(s, f) {
   const a = (Math.PI / 2 - 0.04) * tip;
   p.pitch = a * s.fz; p.roll = -a * s.fx;
   p.hip[0] = s.hip0[0] * (1 - relax); p.hip[1] = s.hip0[1] * (1 - relax) - 0.3 * sc * c; p.hip[2] = s.hip0[2] * (1 - relax);
-  p.pos[1] = s.baseY;
+  p.pos[1] = Math.max(s.baseY, s.fallY - 4.9 * s.t * s.t); // free fall from a raised start (sill)
   for (let i = 0; i < 18; i++) { // nlerp(death pose, rest) by relax
     const o = i * 4, k = 1 - relax;
     const x = q0[o] * k, y = q0[o + 1] * k, z = q0[o + 2] * k, w = q0[o + 3] * k + (q0[o + 3] < 0 ? -relax : relax);
@@ -369,7 +370,7 @@ export function corpseUpdate(cm, dt, walls = null, nWalls = walls ? (walls.lengt
       const floor = s.baseY + 0.03 * s.rig.scale;
       if (lo < floor) { s.pose.pos[1] += floor - lo; SK.fk(s.rig, s.pose); }
       s.dirty = true;
-      if (f >= 1) { s.phase = CPHASE.REST; s.t = 0; s.baseY = s.pose.pos[1]; }
+      if (f >= 1 && s.fallY - 4.9 * s.t * s.t <= s.baseY) { s.phase = CPHASE.REST; s.t = 0; s.baseY = s.pose.pos[1]; }
     } else if (s.phase === CPHASE.REST) {
       if (s.t >= o.keep) { s.phase = CPHASE.SINK; s.t = 0; }
     } else if (s.phase === CPHASE.SINK) {

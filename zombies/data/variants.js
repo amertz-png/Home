@@ -99,9 +99,9 @@ export const GEAR_LOOK = {
 
 // ------------------------------------------------------------------------------------------------ skin shader look
 export const HORDE_LOOK = {
-  bloodColor: 0x5c0b07,     // fresh blood albedo (wet)
-  oldBloodColor: 0x2e0a06,  // dried / clotted blood
-  goreColor: 0x3a0604,      // wound cores, stumps
+  bloodColor: 0x7a1410,     // fresh blood albedo (wet); darker than ~0x70 crushes to black under ACES away from the flashlight
+  oldBloodColor: 0x561810,  // dried / clotted blood
+  goreColor: 0x5a0e08,      // wound cores, stumps
   decayColor: 0x4c5634,     // rot patches (green-brown)
   bruiseColor: 0x5e3d5c,    // livor mortis / bruising (purple)
   veinColor: 0x2c2440,      // visible veins (dark blue-purple)

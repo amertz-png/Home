@@ -298,7 +298,7 @@ const FRAG_COLOR = /* glsl */`
 	if ( hReg < 4.5 ) { // ---------------------------------------------------- blood + wounds
 		float hFront = smoothstep( 0.95, 1.4, hP.y ) * ( 1.0 - smoothstep( 1.45, 1.55, hP.y ) ) * smoothstep( 0.02, 0.1, hP.z );
 		float hArms = smoothstep( 0.2, 0.27, abs( hP.x ) ) * smoothstep( 1.25, 0.95, hP.y );
-		float hBr = hBlood * ( 0.3 + 0.7 * max( hFront, hArms ) );
+		float hBr = min( hBlood, 0.62 ) * ( 0.25 + 0.6 * max( hFront, hArms ) ); // capped: the band never soaks through (wounds add their own)
 		#ifdef HORDE_GEAR
 			hBr *= 0.45;
 		#endif
@@ -428,6 +428,8 @@ function makeUniforms(boneTex, look, lib) {
   };
 }
 
+// attribute groups a row change touches (only those are re-uploaded, and only in the layers that draw the row)
+const ATTR_ROW = 1, ATTR_TINT = 2, ATTR_PARAMS = 4, ATTR_WOUNDS = 8, ATTR_ALL = 15;
 const INSTANCE_ATTRS = [['hordeRow', 1], ['hordeSkin', 3], ['hordeClothA', 3], ['hordeClothB', 3], ['hordeParams', 4], ['hordeWound0', 4], ['hordeWound1', 4], ['hordeWound2', 4], ['hordeWound3', 4]];
 
 /** One layer: Mesh + InstancedBufferGeometry drawing a list of rows of the shared bone texture. */
@@ -446,6 +448,8 @@ export class HordeLayer {
     this.attr = {};
     for (const [name, size] of INSTANCE_ATTRS) { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size); a.setUsage(THREE.DynamicDrawUsage); this.attr[name] = a; g.setAttribute(name, a); }
     this.rows = new Int32Array(n); this.count = 0;
+    this.slotOf = new Int32Array(n).fill(-1); // row -> instance slot in this layer (-1: not drawn here)
+    this._names = Object.keys(this.attr); this._w = [this.attr.hordeWound0.array, this.attr.hordeWound1.array, this.attr.hordeWound2.array, this.attr.hordeWound3.array];
     this.layerUniforms = { hordeGearRough: { value: o.roughness ?? 0.6 } };
     const gear = this.kind === 'gear';
     const mat = o.material && o.material.isMaterial ? o.material : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, side: o.doubleSided ? THREE.DoubleSide : THREE.FrontSide });
@@ -458,22 +462,34 @@ export class HordeLayer {
     mesh.customDepthMaterial = patchHordeMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), horde.uniforms, { depth: true });
     mesh.customDistanceMaterial = patchHordeMaterial(new THREE.MeshDistanceMaterial(), horde.uniforms, { depth: true });
   }
-  /** Copies the row store into this layer's instance attributes. */
-  gather() {
-    const h = this.horde, A = this.attr, n = this.count, gear = this.kind === 'gear';
+  /** Copies row `r` of the row store into instance slot k of this layer's attributes. */
+  _copy(k, r) {
+    const h = this.horde, A = this.attr, gear = this.kind === 'gear', w = this._w;
     const ra = A.hordeRow.array, sk = A.hordeSkin.array, ca = A.hordeClothA.array, cb = A.hordeClothB.array, pa = A.hordeParams.array;
-    const w = [A.hordeWound0.array, A.hordeWound1.array, A.hordeWound2.array, A.hordeWound3.array];
     const srcA = gear ? h.gearTintA[this.gearIndex] : h.rowClothA, srcB = gear ? h.gearTintB[this.gearIndex] : h.rowClothB;
-    for (let k = 0; k < n; k++) {
-      const r = this.rows[k];
-      ra[k] = r + Math.min(0.999, h.rowSeed[r]);
-      for (let c = 0; c < 3; c++) { sk[k * 3 + c] = h.rowSkin[r * 3 + c]; ca[k * 3 + c] = srcA[r * 3 + c]; cb[k * 3 + c] = srcB[r * 3 + c]; }
-      for (let c = 0; c < 4; c++) pa[k * 4 + c] = h.rowParams[r * 4 + c];
-      if (gear) pa[k * 4 + 2] = 0;
-      for (let s = 0; s < 4; s++) for (let c = 0; c < 4; c++) w[s][k * 4 + c] = h.rowWounds[r * 16 + s * 4 + c];
-    }
-    for (const name in A) { const a = A[name]; a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, n) * a.itemSize); a.needsUpdate = true; }
+    ra[k] = r + Math.min(0.999, h.rowSeed[r]);
+    for (let c = 0; c < 3; c++) { sk[k * 3 + c] = h.rowSkin[r * 3 + c]; ca[k * 3 + c] = srcA[r * 3 + c]; cb[k * 3 + c] = srcB[r * 3 + c]; }
+    for (let c = 0; c < 4; c++) pa[k * 4 + c] = h.rowParams[r * 4 + c];
+    if (gear) pa[k * 4 + 2] = 0;
+    for (let s = 0; s < 4; s++) for (let c = 0; c < 4; c++) w[s][k * 4 + c] = h.rowWounds[r * 16 + s * 4 + c];
+  }
+  /** Copies the whole row store into this layer's instance attributes (after the instance lists changed). */
+  gather() {
+    const n = this.count;
+    for (let k = 0; k < n; k++) this._copy(k, this.rows[k]);
+    if (n > 0) for (let i = 0; i < this._names.length; i++) this.attr[this._names[i]].needsUpdate = true;
     this.geometry.instanceCount = n; this.mesh.visible = n > 0;
+  }
+  /** Copies only the listed rows that this layer draws; uploads only the attribute groups in `mask` (ATTR_*). */
+  gatherRows(list, nList, mask) {
+    let any = false;
+    for (let i = 0; i < nList; i++) { const r = list[i], k = this.slotOf[r]; if (k >= 0) { this._copy(k, r); any = true; } }
+    if (!any) return;
+    const A = this.attr;
+    if (mask & ATTR_ROW) A.hordeRow.needsUpdate = true;
+    if (mask & ATTR_TINT) { A.hordeSkin.needsUpdate = true; A.hordeClothA.needsUpdate = true; A.hordeClothB.needsUpdate = true; }
+    if (mask & ATTR_PARAMS) A.hordeParams.needsUpdate = true;
+    if (mask & ATTR_WOUNDS) { A.hordeWound0.needsUpdate = true; A.hordeWound1.needsUpdate = true; A.hordeWound2.needsUpdate = true; A.hordeWound3.needsUpdate = true; }
   }
   dispose() { this.geometry.dispose(); this.material.dispose(); this.mesh.customDepthMaterial.dispose(); this.mesh.customDistanceMaterial.dispose(); }
 }
@@ -497,7 +513,8 @@ export class HordeSkinned {
     for (let r = 0; r < n; r++) this.rowSeed[r] = ((r * 0.6180339887) % 1);
     this.rowVisible = new Uint8Array(n); this.rowLod = new Uint8Array(n); this.rowGear = new Uint32Array(n);
     this.gearTintA = []; this.gearTintB = [];
-    this._lists = true; this._attrs = true;
+    this._lists = true; this._attrs = true; // instance lists / every attribute need rebuilding
+    this._dirtyRow = new Uint8Array(n); this._dirtyList = new Int32Array(n); this._nDirty = 0; this._dirtyMask = 0; // rows changed since
     this.uniforms = makeUniforms(t, o.look || HORDE_LOOK, o.textures || defaultTextures);
     this.group = new THREE.Group(); this.group.name = 'horde';
     this.layers = []; this.gear = [];
@@ -524,19 +541,24 @@ export class HordeSkinned {
   // ---- rows
   setVisible(row, on) { on = on ? 1 : 0; if (this.rowVisible[row] !== on) { this.rowVisible[row] = on; this._lists = true; } }
   setLod(row, lod) { lod = lod && this.lod1 ? 1 : 0; if (this.rowLod[row] !== lod) { this.rowLod[row] = lod; this._lists = true; } }
-  setSeed(row, s) { this.rowSeed[row] = s - Math.floor(s); this._attrs = true; }
+  /** Marks row's instance attributes for re-upload (groups: ATTR_* mask). Call after writing the row arrays directly. */
+  touchRow(row, mask = ATTR_ALL) {
+    if (!this._dirtyRow[row]) { this._dirtyRow[row] = 1; this._dirtyList[this._nDirty++] = row; }
+    this._dirtyMask |= mask;
+  }
+  setSeed(row, s) { this.rowSeed[row] = s - Math.floor(s); this.touchRow(row, ATTR_ROW); }
   get count() { let c = 0; for (let r = 0; r < this.maxInstances; r++) c += this.rowVisible[r]; return c; }
   set count(v) { for (let r = 0; r < this.maxInstances; r++) this.setVisible(r, r < v); }
-  _set3(a, row, r, g, b) { a[row * 3] = r; a[row * 3 + 1] = g; a[row * 3 + 2] = b; this._attrs = true; }
+  _set3(a, row, r, g, b) { a[row * 3] = r; a[row * 3 + 1] = g; a[row * 3 + 2] = b; this.touchRow(row, ATTR_TINT); }
   setSkinTint(row, r, g, b) { this._set3(this.rowSkin, row, r, g, b); }
   setClothA(row, r, g, b) { this._set3(this.rowClothA, row, r, g, b); }
   setClothB(row, r, g, b) { this._set3(this.rowClothB, row, r, g, b); }
-  setParams(row, decay, blood, eye, fog) { const p = this.rowParams, o = row * 4; p[o] = decay; p[o + 1] = blood; p[o + 2] = eye; p[o + 3] = fog; this._attrs = true; }
-  setParam(row, which, v) { this.rowParams[row * 4 + which] = v; this._attrs = true; }
+  setParams(row, decay, blood, eye, fog) { const p = this.rowParams, o = row * 4; p[o] = decay; p[o + 1] = blood; p[o + 2] = eye; p[o + 3] = fog; this.touchRow(row, ATTR_PARAMS); }
+  setParam(row, which, v) { if (this.rowParams[row * 4 + which] === v) return; this.rowParams[row * 4 + which] = v; this.touchRow(row, ATTR_PARAMS); }
   /** Eye emission: palette index into EYE_COLORS (data/variants.js) and glow 0..7.9. */
   setEye(row, glow, index = 0) { this.setParam(row, 2, index * 8 + Math.min(7.9, Math.max(0, glow))); }
-  setWound(row, slot, x, y, z, radius) { const o = row * 16 + slot * 4, w = this.rowWounds; w[o] = x; w[o + 1] = y; w[o + 2] = z; w[o + 3] = radius; this._attrs = true; }
-  clearWounds(row) { this.rowWounds.fill(0, row * 16, row * 16 + 16); this._attrs = true; }
+  setWound(row, slot, x, y, z, radius) { const o = row * 16 + slot * 4, w = this.rowWounds; w[o] = x; w[o + 1] = y; w[o + 2] = z; w[o + 3] = radius; this.touchRow(row, ATTR_WOUNDS); }
+  clearWounds(row) { this.rowWounds.fill(0, row * 16, row * 16 + 16); this.touchRow(row, ATTR_WOUNDS); }
   /** Gear layer `g` on/off for a row, with its colours (region 1 = A, region 2 = B; linear RGB). */
   setGear(row, g, on, r, gg, b, r2, g2, b2) {
     const bit = 1 << g, cur = this.rowGear[row], next = on ? cur | bit : cur & ~bit;
@@ -556,16 +578,20 @@ export class HordeSkinned {
 
   /** Per frame, before rendering: rebuilds instance lists / attributes when something changed and uploads dirty bone rows. */
   update(renderer) {
+    const L = this.layers;
     if (this._lists) {
-      for (const l of this.layers) l.count = 0;
+      for (let i = 0; i < L.length; i++) { const l = L[i]; for (let k = 0; k < l.count; k++) l.slotOf[l.rows[k]] = -1; l.count = 0; }
       for (let r = 0; r < this.maxInstances; r++) {
         if (!this.rowVisible[r]) continue;
-        const body = this.lod1 && this.rowLod[r] ? this.lod1 : this.body; body.rows[body.count++] = r;
-        const gm = this.rowGear[r]; if (gm) for (let g = 0; g < this.gear.length; g++) if (gm & (1 << g)) { const l = this.gear[g]; l.rows[l.count++] = r; }
+        const body = this.lod1 && this.rowLod[r] ? this.lod1 : this.body; body.slotOf[r] = body.count; body.rows[body.count++] = r;
+        const gm = this.rowGear[r]; if (gm) for (let g = 0; g < this.gear.length; g++) if (gm & (1 << g)) { const l = this.gear[g]; l.slotOf[r] = l.count; l.rows[l.count++] = r; }
       }
       this._lists = false; this._attrs = true;
     }
-    if (this._attrs) { for (const l of this.layers) l.gather(); this._attrs = false; }
+    if (this._attrs) { for (let i = 0; i < L.length; i++) L[i].gather(); this._attrs = false; }
+    else if (this._nDirty) for (let i = 0; i < L.length; i++) L[i].gatherRows(this._dirtyList, this._nDirty, this._dirtyMask);
+    for (let i = 0; i < this._nDirty; i++) this._dirtyRow[this._dirtyList[i]] = 0;
+    this._nDirty = 0; this._dirtyMask = 0;
     if (this._hi < this._lo) return;
     const lo = this._lo, hi = Math.min(this._hi, this.maxInstances - 1), t = this.boneTexture, w = this.boneCount * 4;
     this._lo = Infinity; this._hi = -1;
@@ -606,6 +632,6 @@ export class HordeGibs extends HordeSkinned {
   copyLook(row, horde, zrow) {
     for (let c = 0; c < 3; c++) { this.rowSkin[row * 3 + c] = horde.rowSkin[zrow * 3 + c]; this.rowClothA[row * 3 + c] = horde.rowClothA[zrow * 3 + c]; this.rowClothB[row * 3 + c] = horde.rowClothB[zrow * 3 + c]; }
     this.rowParams[row * 4] = horde.rowParams[zrow * 4]; this.rowParams[row * 4 + 1] = Math.max(0.5, horde.rowParams[zrow * 4 + 1]); this.rowParams[row * 4 + 2] = 0; this.rowParams[row * 4 + 3] = horde.rowParams[zrow * 4 + 3];
-    this.rowSeed[row] = horde.rowSeed[zrow]; this._attrs = true;
+    this.rowSeed[row] = horde.rowSeed[zrow]; this.touchRow(row);
   }
 }

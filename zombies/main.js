@@ -303,7 +303,9 @@ function hitPlank(op, p, amount) {
   } else { audio.play(Math.random() < 0.5 ? 'barricade.thump' : 'barricade.crack', _a.x, _a.y, _a.z); imp.impact('wood', _a.x, _a.y, _a.z, op.n.x, 0, op.n.z, -op.n.x, 0, -op.n.z, 0.6); }
 }
 function repairPlank(p) { p.hp = PLANK_HP; p.pull = 0; p.jolt = 0; p.mesh.visible = true; p.mesh.position.copy(p.mesh.userData.home); p.mesh.rotation.z = p.mesh.userData.rz; }
-function repairAll() { for (const op of R.openings) op.planks.forEach(repairPlank); }
+// an opening with a zombie part-way through it is not boarded (the boards would close around its body); the Carpenter
+// finishes it once the zombie is in (zombie/ai.js update)
+function repairAll() { for (const op of R.openings) { if (zs.opBusy(op)) { op.repairPending = true; continue; } op.repairPending = false; op.planks.forEach(repairPlank); } }
 
 // Ray vs the horde's skeleton hit zones: a reused array of reused { z, t, head, zone, bone, px, py, pz }, sorted by t.
 function rayZombies(o, d, range, fat = 0) { return zs.ray(o, d, range, fat); }
@@ -736,7 +738,7 @@ function updateHand(h, dt, t) {
     h.aim.getWorldPosition(_a); h.aim.getWorldDirection(_b).negate(); let target = null, bd = 0.3;
     for (const st of R.stations) { _c.copy(st.pos).sub(_a); const tca = _c.dot(_b); if (tca < 0.15 || tca > 6) continue; const off = Math.sqrt(Math.max(0, _c.lengthSq() - tca * tca)); if (off < bd) { bd = off; target = st; } }
     h.target = target; if (target) target.hot = 0.25;
-    const near = R.openings.find((op) => Math.hypot(op.pos.x - _a.x, op.pos.z - _a.z) < 1.2 && op.planks.some((p) => p.hp < PLANK_HP));
+    const near = R.openings.find((op) => Math.hypot(op.pos.x - _a.x, op.pos.z - _a.z) < 1.2 && op.planks.some((p) => p.hp < PLANK_HP) && !zs.opBusy(op));
     if (h.squeezeDown && target) interact(target, h);
     else if (h.squeeze && near && !target) {
       if ((h.repairT -= dt) <= 0) { const p = near.planks.find((q) => q.hp <= 0) || near.planks.find((q) => q.hp < PLANK_HP); if (p) { repairPlank(p); h.repairT = 0.6; rumble(h, 0.8, 50); audio.play('barricade.repair', _c.copy(p.mesh.position).applyMatrix4(near.group.matrix).x, _c.y, _c.z); if (G.plankPts < 60) { G.plankPts += POINTS.plank; award(POINTS.plank, _c.copy(p.mesh.position).applyMatrix4(near.group.matrix)); } } }

@@ -86,7 +86,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       // internals
       gait: 'shamble', cur: 0, stopDepth: 0.8, climb: 0, climbing: false, climbDur: 2.5, attack: 'swipe', struck: false, stagT: 0, animAcc: 0, animDt: 1 / 72,
       dist: 0, lod: 0, voiceT: 0, painT: 0, clawT: 0, dieT: 0, corpse: -1, cm: null, plank: null, girth: 1, shape: null, shapeInv: null, baseSpeed: 0,
-      tintB: -1, tintF: -1, reactF: -1, inside: false, attacking: false, splat: false, floorY: 0,
+      tintB: -1, tintF: -1, reactF: -1, inside: false, attacking: false, splat: false, floorY: 0, skX: 0, skZ: 0,
     });
   }
   let aliveCount = 0;
@@ -113,6 +113,24 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     if (shape) shapeSkinMatrices(d, off, shape);
     horde.markBonesDirty(row, row);
   }
+  // body LOD with a band around the switch distance (no flicker for a zombie standing at it)
+  function bodyLod(row, dist) {
+    const q = ctx.quality, edge = horde.rowLod[row] ? q.bodyLod - AI.lodBand : q.bodyLod + AI.lodBand;
+    horde.setLod(row, dist > edge ? 1 : 0);
+  }
+  // between animation-LOD updates the last pose rides along with the root (no 10 cm steps at 20 Hz): the skin
+  // matrices' translations and the hit-zone points move by the root's travel since the pose was skinned
+  function carryPose(z) {
+    const dx = z.pos.x - z.skX, dz = z.pos.z - z.skZ;
+    if (dx * dx + dz * dz < 1e-10) return;
+    z.skX = z.pos.x; z.skZ = z.pos.z;
+    const off = horde.boneOffset(z.i), d = horde.boneData;
+    for (let b = 0; b < 18; b++) { const o = off + b * 16; d[o + 12] += dx; d[o + 14] += dz; }
+    horde.markBonesDirty(z.i, z.i);
+    const wp = z.pose.wp; for (let p = 0; p < 69; p += 3) { wp[p] += dx; wp[p + 2] += dz; }
+    z.pose.pos[0] += dx; z.pose.pos[2] += dz;
+    updatePoints(z);
+  }
   function setLook(row, z) {
     const L = z.look;
     horde.setSkinTint(row, L.skin[0], L.skin[1], L.skin[2]); horde.setClothA(row, L.clothA[0], L.clothA[1], L.clothA[2]); horde.setClothB(row, L.clothB[0], L.clothB[1], L.clothB[2]);
@@ -127,7 +145,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     for (let c = 0; c < 16; c++) H.rowWounds[dst * 16 + c] = H.rowWounds[src * 16 + c];
     H.rowSeed[dst] = H.rowSeed[src];
     for (let g = 0; g < H.gear.length; g++) { const on = (H.rowGear[src] >> g) & 1, A = H.gearTintA[g], Bt = H.gearTintB[g]; H.setGear(dst, g, !!on, A[src * 3], A[src * 3 + 1], A[src * 3 + 2], Bt[src * 3], Bt[src * 3 + 1], Bt[src * 3 + 2]); }
-    H._attrs = true;
+    H.touchRow(dst);
   }
   function applyWounds(z) {
     const ds = z.ds, inv = z.shapeInv, s = z.scale;
@@ -168,17 +186,21 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     R.walls.forEach((w, k) => { wallsIn.set([w.c.x, w.c.z, w.n.x, w.n.z, w.w / 2, w.h], k * 6); });
     const seen = new Set();
     for (const op of R.openings) { const w = op.wall; if (seen.has(w)) continue; seen.add(w); wallsOut.set([w.c.x, w.c.z, -w.n.x, -w.n.z, w.w / 2, w.h], nOut * 6); nOut++; }
-    for (const op of R.openings) { op.climber = null; for (const p of op.planks) { p.pull = 0; p.jolt = p.jolt || 0; } }
+    for (const op of R.openings) { op.climber = null; op.repairPending = false; for (const p of op.planks) { p.pull = 0; p.jolt = p.jolt || 0; } }
   }
   ctx.on('roomBuilt', buildWalls);
 
   // ================================================================================================ quality
-  function setQuality(q) {
-    horde.setQuality(q.name); gibs.setQuality(q.name);
+  // The skin shader's detail level (HORDE_DETAIL) recompiles the horde's largest programs: a governor step-down happens
+  // mid-round when frames are already late, so it keeps the shader it has and changes only counts / distances / shadows.
+  // A tier chosen in the settings (or at load) applies it.
+  function setQuality(q, governor = false) {
+    if (!governor) { horde.setQuality(q.name); gibs.setQuality(q.name); }
     for (const l of horde.layers) l.mesh.castShadow = !!q.shadows;
     for (const l of gibs.layers) l.mesh.castShadow = !!q.shadows;
   }
-  ctx.on('qualityChanged', () => setQuality(ctx.quality));
+  ctx.on('qualityChanged', (name, source) => setQuality(ctx.quality, source === 'governor'));
+  ctx.on('settingsChanged', (key) => { if (key === 'quality') setQuality(ctx.quality); }); // same tier re-chosen after a step-down
 
   // ================================================================================================ spawning
   function variantFor(typeName) { const t = TYPE_VARIANTS[typeName] || TYPE_VARIANTS.walker; return pickWeighted(t) || 'civilian'; }
@@ -244,7 +266,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   }
   function poseNow(z) { // immediate pose at the current state (spawn, tests)
     fillInput(z); animate(z.anim, z.rig, z.pose, inp, 0); z.anim.events = 0;
-    skinRow(z.i, z.rig, z.pose, z.scale, z.shape); updatePoints(z); horde.setParam(z.i, 3, z.fog);
+    skinRow(z.i, z.rig, z.pose, z.scale, z.shape); updatePoints(z); horde.setParam(z.i, 3, fogQ(z.fog)); z.skX = z.pos.x; z.skZ = z.pos.z;
   }
 
   // signed distance (into the room) of the zombie's most forward point from its opening's wall plane
@@ -253,6 +275,14 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     let mx = -Infinity;
     for (let p = 0; p < 23; p++) { const d = (wp[p * 3] - ox) * nx + (wp[p * 3 + 2] - oz) * nz; if (d > mx) mx = d; }
     return mx + AI.wallMargin;
+  }
+
+  // an entering zombie that is already part-way through its opening (climbing, on the sill, or past the wall plane)
+  function entering(z) { return z.state === 'enter' && (z.climbing || z.floorY > 0.001 || wallExcess(z) > 0); }
+  /** True while a zombie is part-way through `op`: boards must not be put back (they would close around its body). */
+  function opBusy(op) {
+    for (let i = 0; i < MAXZ; i++) { const z = zombies[i]; if (z.op === op && entering(z)) return true; }
+    return false;
   }
 
   // ================================================================================================ audio
@@ -278,7 +308,6 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   // ================================================================================================ update
   function update(dt) {
     const G = ctx.G, R = ctx.R, hp = ctx.headPos, q = ctx.quality, imp = ctx.fx.impacts, D = DIFFICULTY[ctx.settings.difficulty] || DIFFICULTY.normal;
-    separate(dt);
     for (const op of R.openings) for (const p of op.planks) p.pull = 0;
     for (let i = 0; i < MAXZ; i++) {
       const z = zombies[i];
@@ -300,41 +329,45 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       }
       const stopped = z.frozen > 0, spd = stopped ? 0 : z.speed * (z.slow > 0 ? 0.3 : 1) * (1 - z.chill * 0.6) * (z.stagT > 0 ? 0 : 1);
       const op = z.op;
-      z.dist = Math.hypot(hp.x - z.pos.x, hp.z - z.pos.z);
+      { const ex = hp.x - z.pos.x, ez = hp.z - z.pos.z; z.dist = Math.sqrt(ex * ex + ez * ez); }
       if (z.state === 'approach' || z.state === 'bash' || z.state === 'enter') aiOutside(z, op, spd, dt, stopped);
       else aiHunt(z, spd, dt, stopped);
       // ---- animation (distance LOD) + events
       z.animAcc += dt;
       const near = z.dist < q.animLodNear;
       z.lod = near ? 0 : z.dist > ANIM_LOD.lod2Dist ? 2 : 1;
-      horde.setLod(i, z.dist > q.bodyLod ? 1 : 0);
-      if (near || z.animAcc >= 1 / q.animLodFarHz || z.state === 'enter') {
+      bodyLod(i, z.dist);
+      const nearWall = z.state === 'approach' && z.depth < z.stopDepth + AI.wallAnimBand; // the wall clamp needs every frame
+      if (near || z.animAcc >= 1 / q.animLodFarHz || z.state === 'enter' || nearWall) {
         const adt = Math.min(z.animAcc, 0.25); z.animAcc = 0; z.animDt = adt;
         fillInput(z); animate(z.anim, z.rig, z.pose, inp, adt);
         if (z.climbing) { z.pos.x = z.anim.rootX; z.pos.z = z.anim.rootZ; z.depth = -((z.pos.x - op.pos.x) * op.n.x + (z.pos.z - op.pos.z) * op.n.z); }
         // nothing of a zombie crosses the wall plane while boards remain (or before it is through the opening)
         if (op && (z.state === 'approach' || z.state === 'bash')) {
           const ex = wallExcess(z);
-          if (ex > 0) { z.pose.pos[0] -= op.n.x * ex; z.pose.pos[2] -= op.n.z * ex; SK.fk(z.rig, z.pose); z.depth += ex; z.stopDepth = Math.max(z.stopDepth, z.depth); }
+          if (ex > 0) { z.pose.pos[0] -= op.n.x * ex; z.pose.pos[2] -= op.n.z * ex; SK.fk(z.rig, z.pose); z.depth += ex; z.stopDepth = Math.max(z.stopDepth, z.depth); z.pos.x -= op.n.x * ex; z.pos.z -= op.n.z * ex; }
         }
-        skinRow(i, z.rig, z.pose, z.scale, z.shape); updatePoints(z);
+        skinRow(i, z.rig, z.pose, z.scale, z.shape); updatePoints(z); z.skX = z.pos.x; z.skZ = z.pos.z;
         const ev = z.anim.events;
         if (ev) handleEvents(z, ev, T, D);
         if (z.anim.strikeActive && !z.struck) tryStrike(z, T, D);
         if (!alive(z)) continue;
-      }
+      } else carryPose(z);
       if (z.state === 'bash' && z.plank && !z.crawling && z.frozen <= 0) { // the gripped board bends out with the wrench
         const u = z.anim.bashT / BASH.cycle, pull = sstep(BASH.grab, BASH.wrench, u) * (1 - sstep(BASH.wrench, BASH.release + 0.05, u));
         if (pull * BASH.wrenchDist * 0.55 > z.plank.pull) z.plank.pull = pull * BASH.wrenchDist * 0.55;
       }
       // ---- look: yard fog, burning / frozen tint, idle vocals
-      if (Math.abs(horde.rowParams[i * 4 + 3] - z.fog) > 0.005) horde.setParam(i, 3, z.fog);
+      horde.setParam(i, 3, fogQ(z.fog)); // quantized: a re-upload only every 2 % of fog, not every frame of a walk
       applyTint(z);
       if ((z.voiceT -= dt) <= 0) {
         z.voiceT = rnd(VOX.every[0], VOX.every[1]);
         if (!z.headless && z.frozen <= 0) vocal(z, z.state === 'hunt' ? (z.dist < VOX.breathNear ? 'breath' : 'growl') : Math.random() < 0.55 ? 'moan' : 'growl');
       }
     }
+    separate(dt); // after the hunters moved (and lunged): pushes apart what this frame brought together
+    // a Carpenter that could not board an opening while a zombie was in it finishes the job once it is through
+    for (const op of R.openings) if (op.repairPending && !opBusy(op)) { op.repairPending = false; for (const p of op.planks) ctx.fn.repairPlank(p); }
     // boards follow the hands that pull them
     for (const op of R.openings) for (const p of op.planks) { if (p.hp <= 0) continue; const m = p.mesh, h = m.userData.home; m.position.z = h.z - (p.jolt || 0) - p.pull; if (p.jolt) p.jolt = Math.max(0, p.jolt - dt * 0.15); }
     updateCorpses(dt);
@@ -369,6 +402,12 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
         if (!stopped && (z.clawT -= dt) <= 0) { z.clawT = AI.crawlerClaw * (0.85 + Math.random() * 0.3); let low = null; for (const p of op.planks) if (p.hp > 0 && (!low || p.mesh.position.y < low.mesh.position.y)) low = p; if (low) ctx.fn.hitPlank(op, low, z.type.plank); }
       } else if (!z.plank || z.plank.hp <= 0) z.plank = pickPlank(z, op);
     } else { // enter
+      if (planks && !entering(z)) { // boards went back up before any of it crossed the wall plane: tear them down again
+        z.state = 'bash'; z.cur = 0; z.stopDepth = Math.max(z.stopDepth, z.depth); z.plank = null;
+        if (op.climber === z) op.climber = null;
+        z.pos.set(op.pos.x + op.right.x * z.lat - op.n.x * z.depth, 0, op.pos.z + op.right.z * z.lat - op.n.z * z.depth);
+        z.yaw = Math.atan2(op.n.x, op.n.z); return;
+      }
       const sill = op.y0 > 0.3 && !z.crawling;
       if (!sill) {
         z.lat *= 1 - Math.min(1, dt * 3);
@@ -412,7 +451,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     return best;
   }
   function aiHunt(z, spd, dt, stopped) {
-    const hp = ctx.headPos, dx = hp.x - z.pos.x, dz = hp.z - z.pos.z, dist = Math.hypot(dx, dz) || 1e-3;
+    const hp = ctx.headPos, dx = hp.x - z.pos.x, dz = hp.z - z.pos.z, dist = Math.sqrt(dx * dx + dz * dz) || 1e-3;
     const A = ATTACKS[z.anim.attackPhase ? attackName(z) : z.attack] || ATTACKS.swipe, engage = A.reach * z.scale * AI.reachPad + AI.playerRadius + (z.crawling ? 0.35 * z.scale : 0);
     if (!stopped) z.yaw = Math.atan2(dx, dz);
     const busy = z.anim.attackPhase !== 0;
@@ -420,6 +459,10 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     else if (dist <= engage && !stopped && z.stagT <= 0) z.attacking = true;
     let target = 0;
     if (!z.attacking) target = dist > engage * 0.9 ? spd : 0;
+    if (!z.attacking && target > 0 && !stopped) { // the ring at the player is full in front of it: wait, edging round
+      const side = huntBlocked(z, dx / dist, dz / dist, dist);
+      if (side) { target = 0; z.pos.x += (dz / dist) * side * AI.sidestep * dt; z.pos.z -= (dx / dist) * side * AI.sidestep * dt; }
+    }
     else if (z.anim.attackPhase === 1 && dist > engage * 0.7) target = spd * AI.attackChase;
     z.cur += (target - z.cur) * Math.min(1, dt * AI.speedRamp);
     const step = Math.min(z.cur * dt, Math.max(0, dist - engage * 0.6));
@@ -435,20 +478,34 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       if (d < margin && d > -0.5) { const u = (p.x - w.c.x) * w.right.x + (p.z - w.c.z) * w.right.z; if (Math.abs(u) < w.w / 2 + 0.3) { p.x += w.n.x * (margin - d); p.z += w.n.z * (margin - d); } }
     }
   }
-  // crowd: hunters keep their body centres apart (crawlers are long); queues are handled in the lanes
+  // another hunter ahead (nearer the player, within body spacing, in the way): 0, else the side to edge round to (+-1)
+  function huntBlocked(z, ux, uz, dist) {
+    const wa = z.pose.wp, ax = (wa[0] + wa[6]) * 0.5, az = (wa[2] + wa[8]) * 0.5;
+    for (let k = 0; k < MAXZ; k++) {
+      const o = zombies[k]; if (o === z || o.state !== 'hunt' || o.dist >= dist) continue;
+      const wb = o.pose.wp, ox = (wb[0] + wb[6]) * 0.5 - ax, oz = (wb[2] + wb[8]) * 0.5 - az;
+      const min = (z.crawling || o.crawling ? AI.crawlSeparation : AI.separation) * 0.5 * (z.scale + o.scale);
+      const along = ox * ux + oz * uz, perp = ox * uz - oz * ux;
+      if (along > 0 && along < min * 1.15 && Math.abs(perp) < min * 0.8) return perp > 0 ? -1 : 1;
+    }
+    return 0;
+  }
+  // crowd: hunters keep their body centres (pelvis..chest, with any lunge) apart; crawlers are long. Lanes queue.
   function separate(dt) {
     for (let i = 0; i < MAXZ; i++) {
       const a = zombies[i]; if (a.state !== 'hunt') continue;
+      const wa = a.pose.wp, ax = (wa[0] + wa[6]) * 0.5, az = (wa[2] + wa[8]) * 0.5;
       for (let j = i + 1; j < MAXZ; j++) {
         const b = zombies[j]; if (b.state !== 'hunt') continue;
-        const ax = a.chestA.x, az = a.chestA.z, bx = b.chestA.x, bz = b.chestA.z;
+        const wb = b.pose.wp, bx = (wb[0] + wb[6]) * 0.5, bz = (wb[2] + wb[8]) * 0.5;
         const dx = bx - ax, dz = bz - az, d2 = dx * dx + dz * dz, min = (a.crawling || b.crawling ? AI.crawlSeparation : AI.separation) * 0.5 * (a.scale + b.scale);
         if (d2 < min * min) {
-          const d = Math.sqrt(d2) || 1e-3, push = Math.min((min - d) * 0.5, dt * 2.5), ux = d2 > 1e-8 ? dx / d : 1, uz = d2 > 1e-8 ? dz / d : 0;
+          const d = Math.sqrt(d2) || 1e-3, push = Math.min((min - d) * 0.5, dt * AI.separationSpeed), ux = d2 > 1e-8 ? dx / d : 1, uz = d2 > 1e-8 ? dz / d : 0;
           a.pos.x -= ux * push; a.pos.z -= uz * push; b.pos.x += ux * push; b.pos.z += uz * push;
         }
       }
     }
+    for (let i = 0; i < MAXZ; i++) { const a = zombies[i]; if (a.state === 'hunt') keepInRoom(a.pos, AI.roomMargin * a.scale); }
   }
   function handleEvents(z, ev, T) {
     if (ev & EV.WINDUP) { z.struck = false; if (Math.random() < 0.85) vocal(z, 'attack'); }
@@ -469,7 +526,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     let best = Infinity;
     for (const p of STRIKE_POINTS) {
       if (z.pose.ws[p === 18 ? 8 : p === 19 ? 11 : 4] === 0) continue;
-      const x = wp[p * 3], y = wp[p * 3 + 1], zz = wp[p * 3 + 2], cy = clamp(y, bot, top), d = Math.hypot(x - hp.x, y - cy, zz - hp.z);
+      const x = wp[p * 3], y = wp[p * 3 + 1], zz = wp[p * 3 + 2], cy = clamp(y, bot, top), ex = x - hp.x, ey = y - cy, ez = zz - hp.z, d = Math.sqrt(ex * ex + ey * ey + ez * ez);
       if (d < best) best = d;
     }
     if (best <= AI.playerRadius + AI.strikeRadius) {
@@ -563,7 +620,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       if (!lethal && z.painT <= 0 && Math.random() < VOX.painChance && !z.headless) { z.painT = VOX.painGap; vocal(z, 'pain'); }
       if (!lethal && !o.noPoints) ctx.fn.award(POINTS.hit);
     }
-    if (lethal) { if (head && !o.head) o.head = true; kill(z, o); }
+    if (lethal) kill(z, o, head); // the caller's options object is never written (it may be reused)
   }
   function applyHitResult(z, res) {
     const ds = z.ds;
@@ -592,10 +649,10 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   }
   const IMP_OPTS = { gain: AUDIO_GAME.impactGain };
 
-  function kill(z, o) {
+  function kill(z, o, headHit = false) {
     const G = ctx.G, fx = ctx.fx, frozen = z.frozen > 0;
     z.state = 'dying'; z.dieT = 0; z.splat = false; aliveCount--; G.kills++;
-    const head = !!o.head; if (head) G.heads++;
+    const head = headHit || !!o.head; if (head) G.heads++;
     if (!o.noPoints) ctx.fn.award(o.melee ? POINTS.melee : head ? POINTS.head : POINTS.kill, z.head);
     if (!z.headless && !frozen) vocal(z, 'death');
     if (head && !z.headless) fx.impacts.bloodSpray(z.head.x, z.head.y + 0.05, z.head.z, 0, 1, 0, 1.6);
@@ -674,9 +731,13 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       const rows = cm === cmIn ? rowIn : rowOut, walls = cm === cmIn ? wallsIn : wallsOut, nw = cm === cmIn ? nIn : nOut;
       const nr = corpseUpdate(cm, dt, AI.corpseWalls ? walls : null, AI.corpseWalls ? nw : 0);
       for (let k = 0; k < nr; k++) { const c = cm.released[k]; if (rows[c] >= 0) { freeRow(rows[c]); rows[c] = -1; } }
+      const hp = ctx.headPos;
       for (let c = 0; c < cm.slots.length; c++) {
-        const s = cm.slots[c]; if (!s.active || !s.dirty || rows[c] < 0) continue;
-        const r = rows[c]; skinRow(MAXZ + r, s.rig, s.pose, rowScale[r], rowShape[r]); s.dirty = false;
+        const s = cm.slots[c]; if (!s.active || rows[c] < 0) continue;
+        const r = rows[c], wp = s.pose.wp, dx = wp[0] - hp.x, dz = wp[2] - hp.z;
+        bodyLod(MAXZ + r, Math.sqrt(dx * dx + dz * dz)); // the player walks up to a body killed far away
+        if (!s.dirty) continue;
+        skinRow(MAXZ + r, s.rig, s.pose, rowScale[r], rowShape[r]); s.dirty = false;
       }
     }
   }
@@ -768,23 +829,40 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     applyHitResult(z, res);
     return z.ds.severed;
   }
-  // JIT warm-up behind the loading screen (skeleton.js GARBAGE note): animate, skin, ragdoll a throw-away body
+  // JIT warm-up behind the loading screen (skeleton.js GARBAGE note): every animation mode, gait and attack (looking at
+  // the player), a hit reaction, skinning into a real row, a horde upload, a ragdoll and a procedural fall, a wound
   function warmUp() {
     const rig = SK.canonicalRig(), pose = SK.createPose(), st = createAnimState(5), i2 = createAnimInput(), mats = new Float32Array(288);
-    i2.mode = 'walk'; i2.facing = 0;
-    for (let f = 0; f < 240; f++) { i2.z = f * 0.012; animate(st, rig, pose, i2, 1 / 72); SK.skin(rig, pose, mats, 0); }
-    const cm = createCorpses({ ragdolls: 1, corpses: 1 });
+    i2.facing = 0; i2.look = 1; i2.lookX = 0; i2.lookY = 1.6; i2.lookZ = 2;
+    const run = (mode, n, set) => { i2.mode = mode; for (let f = 0; f < n; f++) { if (set) set(f); animate(st, rig, pose, i2, 1 / 72); SK.skin(rig, pose, mats, 0); } };
+    for (const g of ['shamble', 'limp', 'jog', 'sprint']) { i2.gait = g; run('walk', 60, (f) => { i2.z += 0.012; }); }
+    run('idle', 30);
+    for (const a of ['swipe', 'lunge', 'grab', 'bite']) { i2.attack = a; run('attack', 90); }
+    hitReact(st, 1, 0, 0, -1, 1.2, 0, 1.3, i2.z); run('stagger', 30);
+    i2.planks = 1; i2.plankL[0] = 0; i2.plankL[1] = 1.1; i2.plankL[2] = i2.z + 0.6; run('bash', 120);
+    i2.sillX = 0; i2.sillZ = i2.z + 0.6; i2.sillNX = 0; i2.sillNZ = 1; i2.sillY = 0.9; i2.sillDepth = AI.sillDepth; i2.sillHalfWidth = 0.4;
+    run('climb', 120, (f) => { i2.climb = f / 119; });
+    i2.climb = 0; i2.crawl = true; i2.gait = 'crawl'; run('walk', 90, () => { i2.z += 0.006; }); i2.crawl = false; i2.gait = 'shamble';
+    run('frozen', 10);
+    // skin into (dead) pool row 0 and push one attribute + bone upload through the renderer path
+    skinRow(0, rig, pose, 1.02, shapes.bloated || null); horde.setParam(0, 3, 0.5); horde.update(null);
+    const ds = createDamageState(); resetDamage(ds);
+    registerHit(ds, rig, pose, B.CHEST, 1, pose.wp[6], pose.wp[7], pose.wp[8], 0, 0, -1, 30, 1, false, 'bullet');
+    registerHit(ds, rig, pose, B.SHIN_L, 4, pose.wp[39], pose.wp[40], pose.wp[41], 0, 0, -1, 300, 3, false, 'bullet');
+    const cm = createCorpses({ ragdolls: 1, corpses: 2 });
     corpseStart(cm, rig, pose, 1 / 72, 0, 1.2, 0.2, 0, 0, -1, 1, null, false);
+    corpseStart(cm, rig, pose, 1 / 72, 0, 1.2, 0.2, 0, 0, -1, 1, null, false); // no ragdoll left: procedural fall
     for (let f = 0; f < 144; f++) corpseUpdate(cm, 1 / 72, null, 0);
   }
   warmUp();
   setQuality(q0);
 
   return {
-    horde, gibs, zombies, spawn, update, render, ray, hurt, kill, bladeHit, bladeInfo, poseNow, clear, dismember,
+    horde, gibs, zombies, spawn, update, render, ray, hurt, kill, bladeHit, bladeInfo, poseNow, clear, dismember, opBusy,
     get alive() { return aliveCount; },
     corpses: { in: cmIn, out: cmOut },
     stats() { let gb = 0; for (const g of gibPool) if (g.active) gb++; return { alive: aliveCount, corpses: corpseCount(), ragdolls: cmIn.activeRagdolls + cmOut.activeRagdolls, gibs: gb, horde: horde.stats() }; },
   };
 }
+const fogQ = (f) => Math.round(f * 50) / 50;
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };

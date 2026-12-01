@@ -3,7 +3,9 @@
 //   ctx.quality            live copy of the active tier from data/quality.js. The object is never replaced, its
 //                          fields are overwritten in place, so modules may keep a reference and read it per frame.
 //   initQuality(renderer)  once at boot: resolves settings.quality and applies it.
-//   setTier(name)          apply 'low' | 'medium' | 'high' | 'ultra' now; emits ctx 'qualityChanged'(name) on a change.
+//   setTier(name, source)  apply 'low' | 'medium' | 'high' | 'ultra' now; emits ctx 'qualityChanged'(name, source) on a
+//                          change. source is 'governor' for the automatic step-down (mid-round: listeners should skip
+//                          anything that recompiles shaders), otherwise undefined.
 //   prepareSession()       call just before requesting an XR session (render scale can only change then).
 //   attachSession(session) call once the session runs: requests the target refresh rate, reads the frame budget.
 //   qualityFrame(dtRaw)    once per frame after renderer.render(), with the unclamped frame delta in seconds.
@@ -59,12 +61,12 @@ function applyRenderer() {
   if (xr.setFoveation) xr.setFoveation(live.foveation);                                                   // takes effect on the next frame
   if (!xr.isPresenting && xr.setFramebufferScaleFactor) xr.setFramebufferScaleFactor(live.renderScale); // ignored (with a warning) mid-session
 }
-export function setTier(name) {
+export function setTier(name, source) {
   if (!QUALITY[name]) return false;
   const changed = live.name !== name;
   Object.assign(live, QUALITY[name]); perf.tier = name; perf.auto = settings.quality === 'auto'; perf.stepped = stepped;
   applyRenderer();
-  if (changed) ctx.emit('qualityChanged', name);
+  if (changed) ctx.emit('qualityChanged', name, source);
   return changed;
 }
 export function initQuality(r) {
@@ -85,7 +87,7 @@ export function attachSession(s) {
 }
 function stepDown() {
   const i = QUALITY_ORDER.indexOf(live.name); if (i <= 0) return;
-  stepped++; setTier(QUALITY_ORDER[i - 1]);
+  stepped++; setTier(QUALITY_ORDER[i - 1], 'governor');
   if (ctx.fn.say) ctx.fn.say('PERFORMANCE', `Quality lowered to ${live.name} to keep the frame rate`, 2.5, '#ffd166');
 }
 export function qualityFrame(dtRaw) {

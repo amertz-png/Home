@@ -149,7 +149,7 @@ export function createAnimState(seed = 1) {
     planted: new Uint8Array(4), timed: new Uint8Array(4), contact: new Uint8Array(4), plantId: new Uint32Array(4),
     plant: new Float64Array(12), plantYaw: new Float64Array(4),
     from: new Float64Array(12), fromYaw: new Float64Array(4), fromPitch: new Float64Array(4),
-    to: new Float64Array(12), u: new Float64Array(4), sp: new Float64Array(4), landPitch: new Float64Array(4),
+    to: new Float64Array(12), toOk: new Uint8Array(4), u: new Float64Array(4), sp: new Float64Array(4), landPitch: new Float64Array(4),
     out: new Float64Array(12), outYaw: new Float64Array(4), outPitch: new Float64Array(4),
     needDrop: new Float64Array(2), legQ: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1]), handsLive: false, feetStale: false,
     // look
@@ -453,7 +453,7 @@ function liftEffector(st, f, timed) {
   st.planted[f] = 0; st.timed[f] = timed ? 1 : 0; st.u[f] = 0;
   st.from[f3] = st.out[f3]; st.from[f3 + 1] = st.out[f3 + 1]; st.from[f3 + 2] = st.out[f3 + 2];
   st.fromYaw[f] = st.outYaw[f]; st.fromPitch[f] = st.outPitch[f];
-  st.contact[f] = 0;
+  st.contact[f] = 0; st.toOk[f] = 0;
 }
 // plant effector f at (NA[2], NA[3], NA[4]) with yaw NA[0]
 function plantAt(st, f) {
@@ -547,6 +547,12 @@ function effectorStep(st, inp, a0, k, dragF) {
       const rem = (remP + (1 - sw) * 0.5) * stride * lead;
       tx += st.velX * sp * rem; tz += st.velZ * sp * rem;
     }
+    // the landing point moves at most this fast (a lunge or a sudden stop swings the velocity lead around: no foot pops)
+    if (st.toOk[f]) {
+      const ddx = tx - st.to[f3], ddz = tz - st.to[f3 + 2], dd = Math.sqrt(ddx * ddx + ddz * ddz), mx = (MOTION.retarget + 1.5 * st.speed) * sc * dt;
+      if (dd > mx) { const kk = mx / dd; tx = st.to[f3] + ddx * kk; tz = st.to[f3 + 2] + ddz * kk; }
+    }
+    st.to[f3] = tx; st.to[f3 + 2] = tz; st.toOk[f] = 1;
     NA[5] = tx; NA[6] = tz; groundY(inp);
     const ty = R[0] + (hands ? GAITS.crawl.wristHeight : MOTION.ankleHeight) * sc;
     const side = k ? -1 : 1;

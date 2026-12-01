@@ -79,6 +79,7 @@ export const GAIT_FOR_SPEED = [1.2, 2.6];   // shamble < 1.2 m/s <= jog < 2.6 m/
 export const MOTION = {
   idleSpeed: 0.06,        // below this the gait does not trigger steps (only turn / balance steps)
   maxSwingTime: 0.62,     // a swing never lasts longer than this: slow walks take shorter strides instead
+  retarget: 2.0,          // m/s (+1.5 x body speed): how fast a swinging foot's landing point may move (no pops)
   idleStepTime: 0.32,     // duration of a balance / turning step
   turnRate: 3.2,          // max root yaw rate (rad/s)
   turnSmooth: 0.12,       // yaw follow time constant (s)

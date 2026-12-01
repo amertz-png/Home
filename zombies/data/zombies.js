@@ -45,6 +45,8 @@ export const ZOMBIE_AI = {
   bashDepth: 0.78,                // feet this far outside the wall plane while tearing boards (x scale)
   crawlDepth: 0.95,               // the same for a crawler (its body lies forward of its feet)
   wallMargin: 0.03,               // nothing of a zombie outside may come closer to the wall plane than this
+  wallAnimBand: 0.5,              // approaching zombies this close (m) to their stop depth animate every frame (wall clamp)
+  lodBand: 0.25,                  // body LOD switches at quality.bodyLod +- this (hysteresis: no flicker at the edge)
   gripBack: 0.29,                 // wrist grip point this far behind the boards' wall plane (fingers end behind the boards)
   queueGap: 0.75, queueLat: 0.42, // approach lane: a zombie waits while one ahead is closer than gap (and within lat)
   sidestep: 0.6,                  // m/s lateral shuffle of a blocked zombie looking for room at the opening
@@ -56,6 +58,7 @@ export const ZOMBIE_AI = {
   speedRamp: 5,                   // 1/s: speed follows its target (no instant jumps into a sprint)
   crawlerClaw: 1.25,              // s between board hits of a crawler (it claws at the bottom boards)
   separation: 0.62, crawlSeparation: 0.85, // hunters keep their body centres this far apart (x scale)
+  separationSpeed: 6,             // m/s at most that two overlapping hunters are pushed apart
   roomMargin: 0.3,                // hunters stay this far inside the scanned walls
   playerRadius: 0.22,             // player body radius (capsule from the head down to the knees)
   reachPad: 0.85,                 // a hunter starts its attack within reach x this (+ player radius)
