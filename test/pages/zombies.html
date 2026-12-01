@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breach Night - zombie body gallery</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101114; color: #cfd3d8; font: 11px/1.2 system-ui, sans-serif; overflow: hidden; }
+  #c { display: block; width: 100vw; height: 100vh; }
+  #hud { position: absolute; left: 8px; top: 6px; background: rgba(0, 0, 0, .5); padding: 3px 6px; border-radius: 3px; pointer-events: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../lib/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas><div id="hud"></div>
+<script type="module">
+// Gallery of the procedural zombie bodies (zombies/zombie/body.js) drawn by the GPU-skinned horde renderer
+// (zombies/zombie/horde.js). Driven by test/zombies.body.verify.mjs through window.__z; usable by hand:
+//   ?view=lineup|front|side|back|face|faces|poses|gore|gibs|lod|closeup  ?quality=low|medium  ?seed=N
+import * as THREE from 'three';
+import { RoomEnvironment } from '../../lib/three-addons/environments/RoomEnvironment.js';
+import { materials as MAT } from '../../zombies/render/materials.js?v=3';
+import { HordeSkinned, HordeGibs } from '../../zombies/zombie/horde.js?v=3';
+import { buildBody, buildGear, buildGibs, GEAR_NAMES, GIB, GIB_INFO, rollAppearance, makeShape, shapeSkinMatrices } from '../../zombies/zombie/body.js?v=3';
+import { VARIANTS } from '../../zombies/data/variants.js?v=3';
+import * as SK from '../../zombies/zombie/skeleton.js?v=3';
+
+const q = new URLSearchParams(location.search);
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a1c20);
+const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.05, 60);
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = envTex; scene.environmentIntensity = 0.24;
+const key = new THREE.DirectionalLight(0xffe6cc, 1.3); key.position.set(-2.5, 3.2, 3.5); scene.add(key, key.target);
+const spot = new THREE.SpotLight(0xdfe8ff, 26, 18, 0.55, 0.45, 1.6); spot.position.set(2.4, 2.6, 4.2); spot.castShadow = true;
+spot.shadow.mapSize.set(1024, 1024); spot.shadow.bias = -0.0008; spot.shadow.camera.near = 0.5; spot.shadow.camera.far = 15; scene.add(spot, spot.target);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), MAT.ground().clone()); ground.material.color.setScalar(0.55); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+if (q.get('night') === '1') { // game-like: dark room, flashlight from the viewer
+  scene.background.setHex(0x050506); scene.environmentIntensity = 0.05; key.intensity = 0.12; spot.intensity = 60; spot.angle = 0.42; spot.penumbra = 0.6;
+}
+const flashlight = q.get('night') === '1';
+ground.geometry.attributes.uv.array.forEach((v, i, a) => { a[i] = v * 10; });
+
+// ---- horde
+const t0 = performance.now();
+const lod0 = buildBody({ lod: 0 }), lod1 = buildBody({ lod: 1 });
+const tBody = performance.now() - t0;
+const MAX = 40;
+const horde = new HordeSkinned(lod0, { maxInstances: MAX, lodGeometry: lod1, quality: q.get('quality') || 'medium' });
+const gearIdx = {}; for (const n of GEAR_NAMES) gearIdx[n] = horde.addGear(buildGear(n));
+scene.add(horde.group);
+const gibs = new HordeGibs(buildGibs(), { maxInstances: 12 }); scene.add(gibs.group);
+const tBuild = performance.now() - t0;
+
+const rig = SK.createRig(), pose = SK.createPose();
+const LOOK0 = horde.uniforms.hordeSss.value.clone();
+let seed = +(q.get('seed') || 7);
+const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+const shapes = {}; for (const v in VARIANTS) shapes[v] = makeShape(VARIANTS[v].shape);
+const tmpM = new THREE.Matrix4(), tmpS = new THREE.Matrix4();
+
+// poses: name -> function(pose) using skeleton.js setBoneEuler (pitch +: limb swings back / head nods down)
+const E = (b, p, y, r) => SK.setBoneEuler(pose, b, p, y || 0, r || 0);
+const POSES = {
+  idle(k) { E(1, 0.12 + 0.05 * k, 0.05 * k, 0); E(2, 0.08, 0, 0.04 * k); E(3, 0.18, 0.1 * k, 0); E(4, 0.12, -0.2 * k, 0.15 * k); E(5, 0.22, 0, 0);
+    E(6, -0.15, 0, 0.08); E(7, -0.35, 0, 0); E(8, 0.15, 0, 0); E(9, -0.05 - 0.1 * k, 0, -0.06); E(10, -0.5, 0, 0); E(12, -0.05, 0, 0.03); E(13, 0.1, 0, 0); E(15, 0.04, 0, -0.03); E(16, 0.08, 0, 0); },
+  reach() { E(1, 0.2, 0, 0); E(2, 0.1, 0, 0); E(3, 0.1, 0, 0); E(4, -0.05, 0.1, 0.1); E(5, 0.45, 0, 0);
+    E(6, -1.35, 0.08, 0.05); E(7, -0.35, 0, 0); E(8, 0.2, 0, 0); E(9, -1.15, -0.06, -0.03); E(10, -0.55, 0, 0); E(11, 0.35, 0, 0); E(12, -0.1, 0, 0); E(13, 0.2, 0, 0); E(15, 0.05, 0, 0); E(16, 0.15, 0, 0); },
+  stride() { E(1, 0.18, -0.12, 0); E(2, 0.05, -0.1, 0); E(3, 0.15, 0.15, 0); E(4, 0.05, 0.1, 0.1); E(5, 0.3, 0, 0);
+    E(12, -0.65, 0, 0.02); E(13, 0.55, 0, 0); E(14, -0.25, 0, 0); E(15, 0.38, 0, -0.02); E(16, 0.35, 0, 0); E(17, 0.25, 0, 0);
+    E(6, 0.35, 0, 0.1); E(7, -0.45, 0, 0); E(9, -0.75, 0, -0.1); E(10, -0.6, 0, 0); pose.hip[1] = -0.04; },
+  crouch() { pose.hip[1] = -0.32; pose.hip[2] = -0.05; E(0, 0.0, 0, 0); E(1, 0.45, 0, 0); E(2, 0.25, 0, 0); E(3, -0.3, 0, 0); E(4, -0.25, 0, 0); E(5, 0.5, 0, 0);
+    E(12, -1.25, 0, 0.12); E(13, 1.95, 0, 0); E(14, -0.62, 0, 0); E(15, -1.0, 0, -0.12); E(16, 1.75, 0, 0); E(17, -0.7, 0, 0);
+    E(6, -0.9, 0, 0.3); E(7, -0.9, 0, 0); E(9, -0.6, 0, -0.3); E(10, -1.1, 0, 0); },
+  tpose() { E(6, 0, 0, 1.4); E(9, 0, 0, -1.4); },
+};
+
+function placeZombie(row, { x = 0, z = 0, yaw = 0, variant = 'civilian', poseName = 'idle', k = 0, lod = 0, look, missing, wounds, blood, gear = true, height }) {
+  SK.resetPose(pose); pose.pos[0] = x; pose.pos[2] = z; pose.yaw = yaw;
+  POSES[poseName](k);
+  const L = look || rollAppearance(variant, rand);
+  for (const b of missing || L.missing || []) pose.s[b] = 0;
+  const off = horde.boneOffset(row);
+  SK.solvePose(rig, pose, horde.boneData, off);
+  shapeSkinMatrices(horde.boneData, off, shapes[variant]);
+  const h = height ?? L.height; // uniform height about the feet
+  if (h !== 1) { tmpS.makeTranslation(x, 0, z).multiply(tmpM.makeScale(h, h, h)).multiply(new THREE.Matrix4().makeTranslation(-x, 0, -z)); for (let b = 0; b < 18; b++) { tmpM.fromArray(horde.boneData, off + b * 16).premultiply(tmpS).toArray(horde.boneData, off + b * 16); } }
+  horde.markBonesDirty(row, row);
+  horde.setSkinTint(row, ...L.skin); horde.setClothA(row, ...L.clothA); horde.setClothB(row, ...L.clothB);
+  horde.setParams(row, L.decay, blood ?? L.blood, 0, 0); horde.setEye(row, L.eyeGlow, L.eye); horde.setSeed(row, rand());
+  horde.clearWounds(row); (wounds || []).forEach((w, s) => horde.setWound(row, s, w[0], w[1], w[2], w[3]));
+  for (const n of GEAR_NAMES) { const t = gear && L.gear[n]; horde.setGear(row, gearIdx[n], !!t, ...(t || [1, 1, 1])); }
+  horde.setLod(row, lod); horde.setVisible(row, true);
+  return L;
+}
+function clearAll() { for (let r = 0; r < MAX; r++) horde.setVisible(r, false); for (let r = 0; r < 12; r++) gibs.setVisible(r, false); }
+
+const LINEUP = ['civilian', 'civilian', 'civilian', 'worker', 'worker', 'worker', 'soldier', 'soldier', 'soldier', 'brute', 'brute', 'bloated'];
+const VIEWS = {
+  lineup() { LINEUP.forEach((v, i) => placeZombie(i, { x: (i - 5.5) * 0.62, z: (i % 2) * 0.35, yaw: (rand() - 0.5) * 0.5, variant: v, poseName: 'idle', k: rand() * 2 - 1 }));
+    camera.position.set(0, 1.25, 9.2); camera.lookAt(0, 0.95, 0); },
+  front() { trio(0); }, side() { trio(Math.PI / 2); }, back() { trio(Math.PI); },
+  face() { const L = placeZombie(0, { variant: 'civilian', poseName: 'idle', k: 0.2, height: 1 }); camera.position.set(0.1, 1.67, 0.62); camera.lookAt(0, 1.64, 0); return L; },
+  faces() { ['civilian', 'worker', 'brute'].forEach((v, i) => placeZombie(i, { x: (i - 1) * 0.42, variant: v, poseName: 'idle', k: (i - 1) * 0.3, height: 1, gear: false }));
+    camera.position.set(0, 1.68, 1.25); camera.lookAt(0, 1.62, 0); },
+  closeup() { placeZombie(0, { variant: 'soldier', poseName: 'reach', height: 1 }); camera.position.set(0.55, 1.55, 1.3); camera.lookAt(0, 1.35, 0.25); },
+  poses() { ['idle', 'reach', 'stride', 'crouch'].forEach((p, i) => placeZombie(i, { x: (i - 1.5) * 0.95, variant: ['civilian', 'worker', 'soldier', 'civilian'][i], poseName: p, k: 0.4, yaw: 0.35 }));
+    camera.position.set(0.3, 1.3, 5.6); camera.lookAt(0, 0.85, 0); },
+  gore() {
+    placeZombie(0, { x: -1.0, variant: 'civilian', poseName: 'reach', missing: [7, 16], blood: 0.8, yaw: 0.25 });
+    placeZombie(1, { x: 0.0, variant: 'worker', poseName: 'idle', missing: [], blood: 0.55, wounds: [[0.07, 1.31, 0.12, 0.055], [-0.05, 1.08, 0.125, 0.06], [0.035, 1.51, 0.05, 0.035], [0.11, 0.7, 0.075, 0.05]], gear: false });
+    placeZombie(2, { x: 1.0, variant: 'soldier', poseName: 'idle', missing: [4, 10], blood: 0.9, yaw: -0.25, gear: false });
+    showGibs(0, 0.75); camera.position.set(0, 1.2, 4.6); camera.lookAt(0, 0.8, 0.3);
+  },
+  gibs() { showGibs(0, 0); camera.position.set(0, 0.85, 1.7); camera.lookAt(0, 0.08, 0); },
+  helmet() { const L = placeZombie(0, { variant: 'soldier', poseName: 'idle', k: 0, height: 1 }); horde.setGear(0, gearIdx.helmet, true, 0.12, 0.14, 0.08); camera.position.set(0.35, 1.72, 0.75); camera.lookAt(0, 1.66, 0); return L; },
+  clay() { // neutral shape check: grey tints, no blood / decay / tears / detail maps
+    const look = { skin: [0.32, 0.3, 0.28], clothA: [0.32, 0.3, 0.28], clothB: [0.32, 0.3, 0.28], decay: 0, blood: 0, eyeGlow: 0, eye: 5, height: 1, missing: [], gear: {} };
+    horde.uniforms.hordeSss.value.z = -2; horde.uniforms.hordeSss.value.w = 0;
+    placeZombie(0, { x: -0.55, variant: 'civilian', poseName: 'idle', k: 0, look, height: 1 }); placeZombie(1, { x: 0.15, yaw: Math.PI / 2, variant: 'civilian', poseName: 'idle', look, height: 1 });
+    placeZombie(2, { x: 0.75, yaw: Math.PI, variant: 'civilian', poseName: 'idle', look, height: 1 });
+    for (let r = 0; r < 3; r++) horde.setSeed(r, 0.01);
+    camera.position.set(0.1, 1.0, 4.0); camera.lookAt(0.1, 0.92, 0); },
+  clayface() { VIEWS.clay(); camera.position.set(-0.48, 1.68, 0.55); camera.lookAt(-0.55, 1.64, 0); },
+  clayside() { VIEWS.clay(); camera.position.set(0.85, 1.68, 0.45); camera.lookAt(0.15, 1.64, 0); },
+  lod() { placeZombie(0, { x: -0.45, variant: 'worker', poseName: 'reach', lod: 0, gear: false, height: 1 });
+    placeZombie(1, { x: 0.45, variant: 'worker', poseName: 'reach', lod: 1, gear: false, height: 1 }); camera.position.set(0, 1.1, 3.6); camera.lookAt(0, 0.95, 0); },
+};
+function trio(yaw) { ['civilian', 'worker', 'soldier'].forEach((v, i) => placeZombie(i, { x: (i - 1) * 0.8, yaw, variant: v, poseName: 'idle', k: 0, height: 1 })); camera.position.set(0, 1.05, 4.4); camera.lookAt(0, 0.92, 0); }
+function showGibs(z0, x0) {
+  // gibs lying on the ground: transform = translate the gib's bind centre to the spot, rotate it, then lay it down
+  const L = rollAppearance('civilian', rand); horde.setSkinTint(39, ...L.skin); horde.setClothA(39, ...L.clothA); horde.setClothB(39, ...L.clothB); horde.setParams(39, 0.5, 0.6, 0, 0);
+  const m = new THREE.Matrix4(), r = new THREE.Matrix4(), tmp = new THREE.Matrix4();
+  const spots = [[-0.45, 0.06, -0.15, 0, 1.3], [-0.55, 0.06, 0.2, 0, 2.4], [0.42, 0.07, -0.1, Math.PI / 2, 0.4], [0.5, 0.07, 0.3, Math.PI / 2, -0.3], [-0.12, 0.05, 0.25, 0.5, 2.2], [0.06, 0.05, 0.3, 2.5, 0.7], [0.2, 0.05, 0.18, 1.2, 1.9], [0.0, 0.04, -0.02, 0.3, 0.9]];
+  GIB_INFO.forEach((g, t) => {
+    const [x, y, z, rz, ry] = spots[t], c = g.center;
+    m.makeTranslation(x + x0, y, z + z0).multiply(r.makeRotationY(ry)).multiply(tmp.makeRotationZ(t < 4 ? Math.PI / 2 : rz)).multiply(r.makeTranslation(-c[0], -c[1], -c[2]));
+    gibs.setGib(t, t, m.elements); gibs.copyLook(t, horde, 39); gibs.setVisible(t, true);
+  });
+}
+
+function setView(name) { clearAll(); horde.uniforms.hordeSss.value.z = LOOK0.z; horde.uniforms.hordeSss.value.w = LOOK0.w; seed = +(q.get('seed') || 7); const r = VIEWS[name](); render(); return r; }
+function render() {
+  horde.update(renderer); gibs.update(renderer);
+  if (flashlight) { const d = camera.position.distanceTo(new THREE.Vector3(0, 1.2, 0)); spot.intensity = 2.4 * d * d; spot.position.copy(camera.position).add(new THREE.Vector3(0.25, -0.15, 0)); spot.target.position.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(3)); spot.target.updateMatrixWorld(); }
+  else spot.target.position.set(0, 0.9, 0);
+  renderer.render(scene, camera);
+}
+// diagnostics
+function info() {
+  const gl = renderer.getContext(), src = window.__shaderSrc, ps = window.__progShaders; // filled by the verify script's init hook, if any
+  const progs = renderer.info.programs.map((p) => {
+    const pr = p.program, out = { name: p.name || p.cacheKey.split(',')[0], key: p.cacheKey, attrs: gl.getProgramParameter(pr, gl.ACTIVE_ATTRIBUTES), linked: gl.getProgramParameter(pr, gl.LINK_STATUS), log: gl.getProgramInfoLog(pr) };
+    if (src && ps && ps.get(pr)) for (const sh of ps.get(pr)) { const t = src.get(sh); if (t && t.type === 'v') out.vsrc = t.text; }
+    return out;
+  });
+  return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: progs, lod0: lod0.userData, lod1: lod1.userData, tBody, tBuild, stats: horde.stats() };
+}
+function drawCalls(opts) { // render with only some things visible and return the draw call count
+  const keep = [ground.visible, gibs.group.visible, ...horde.gear.map((l) => l.mesh.visible)];
+  ground.visible = !!opts.ground; gibs.group.visible = !!opts.gibs; spot.castShadow = !!opts.shadow;
+  horde.update(renderer); gibs.update(renderer);
+  if (!opts.gear) horde.gear.forEach((l) => { l.mesh.visible = false; });
+  renderer.info.autoReset = true; renderer.render(scene, camera);
+  const r = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+  ground.visible = keep[0]; gibs.group.visible = keep[1]; horde.gear.forEach((l, i) => { l.mesh.visible = keep[2 + i]; }); spot.castShadow = true;
+  return r;
+}
+function floatCheck() { // render into a float target and count NaN / Inf components
+  const w = 320, h = 180, rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.FloatType }); renderer.setRenderTarget(rt); renderer.render(scene, camera);
+  const buf = new Float32Array(w * h * 4); renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf); renderer.setRenderTarget(null); rt.dispose();
+  let nan = 0, inf = 0, neg = 0; for (const v of buf) { if (v !== v) nan++; else if (!isFinite(v)) inf++; else if (v < -1e-4) neg++; } return { nan, inf, neg };
+}
+function silhouette() { // alpha mask of whatever is visible (ground hidden), 200x400
+  const w = 200, h = 400, rt = new THREE.WebGLRenderTarget(w, h); const bg = scene.background; scene.background = null; ground.visible = false;
+  const cam = new THREE.PerspectiveCamera(20, w / h, 0.1, 50); cam.position.set(0, 0.95, 5.4); cam.lookAt(0, 0.9, 0);
+  renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); horde.update(renderer); renderer.render(scene, cam);
+  const buf = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf); renderer.setRenderTarget(null); rt.dispose(); scene.background = bg; ground.visible = true;
+  const mask = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) mask[i] = buf[i * 4 + 3] > 128 ? 1 : 0; return mask;
+}
+function lodIoU(poseName = 'reach') {
+  const masks = [];
+  for (const lod of [0, 1]) { clearAll(); seed = 3; placeZombie(0, { x: 0, variant: 'civilian', poseName, lod, gear: false, height: 1 }); masks.push(silhouette()); }
+  let i = 0, u = 0; for (let k = 0; k < masks[0].length; k++) { i += masks[0][k] & masks[1][k]; u += masks[0][k] | masks[1][k]; }
+  return { iou: i / u, area0: masks[0].reduce((a, b) => a + b, 0), area1: masks[1].reduce((a, b) => a + b, 0) };
+}
+function weightsCheck(g) {
+  const sw = g.attributes.skinWeight.array, si = g.attributes.skinIndex.array; let bad = 0, maxDev = 0, badIdx = 0;
+  for (let i = 0; i < sw.length; i += 4) { const s = sw[i] + sw[i + 1] + sw[i + 2] + sw[i + 3]; maxDev = Math.max(maxDev, Math.abs(s - 1)); if (Math.abs(s - 1) > 1e-5) bad++; for (let k = 0; k < 4; k++) if (sw[i + k] > 0 && si[i + k] >= 18) badIdx++; }
+  return { vertices: sw.length / 4, bad, maxDev, badIdx };
+}
+function geoInfo() {
+  const out = { lod0: weightsCheck(lod0), lod1: weightsCheck(lod1), gear: {}, gibs: weightsCheck(buildGibs()) };
+  out.lod0.triangles = lod0.index.count / 3; out.lod1.triangles = lod1.index.count / 3; out.gibs.triangles = buildGibs().index.count / 3;
+  for (const n of GEAR_NAMES) { const g = buildGear(n); out.gear[n] = { ...weightsCheck(g), triangles: g.index.count / 3 }; }
+  out.attributes = Object.keys(horde.body.geometry.attributes);
+  return out;
+}
+
+const view = q.get('view') || 'lineup';
+setView(view);
+document.getElementById('hud').textContent = `${view} | bodies ${tBody.toFixed(0)} ms, all geometry ${tBuild.toFixed(0)} ms | LOD0 ${lod0.index.count / 3} tris, LOD1 ${lod1.index.count / 3} tris`;
+if (q.get('hud') === '0') document.getElementById('hud').style.display = 'none';
+window.__z = { ready: true, THREE, renderer, scene, camera, horde, gibs, setView, render, info, drawCalls, floatCheck, lodIoU, geoInfo, placeZombie, clearAll, spot, key, ground, VIEWS: Object.keys(VIEWS) };
+</script>
+</body>
+</html>
