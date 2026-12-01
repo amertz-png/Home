@@ -146,7 +146,7 @@ export function createWeaponRig(scene) {
     const dz = _v3.z - info.sight.z, lat = Math.hypot(_v3.x - info.sight.x, _v3.y - info.sight.y);
     const ads = dz > -0.02 && dz < HUD_ADS.depth && lat < HUD_ADS.radius + dz * HUD_ADS.spread;
     h.hudFade += ((ads ? HUD_ADS.faded : 1) - h.hudFade) * (1 - Math.exp(-HUD_ADS.rate * dt));
-    h.hud.mesh.material.opacity = h.hudFade; h.hud.mesh.visible = h.hudFade > 0.02;
+    h.hud.mesh.material.opacity = h.hudFade; // visibility stays with main.js / tests
   }
   function equip(h, force = true) {
     const it = itemOf(h);
