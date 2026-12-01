@@ -100,7 +100,7 @@ export function zeroAlphaAdditive(material) {
   material.transparent = true; material.blending = THREE.CustomBlending; material.blendEquation = THREE.AddEquation;
   material.blendSrc = THREE.SrcAlphaFactor; material.blendDst = THREE.OneFactor;
   material.blendSrcAlpha = THREE.ZeroFactor; material.blendDstAlpha = THREE.OneFactor;
-  material.depthWrite = false; material.needsUpdate = true; return material;
+  material.depthWrite = false; material.forceSinglePass = true; material.needsUpdate = true; return material; // see mood.js additiveOverPassthrough
 }
 /** onBeforeCompile for our ShaderMaterials: hook up the game's tone-map grade uniform when installGrade() is active.
  *  Without it the uniform (if the patched chunk declares it at all) stays zero, which is plain ACES. */

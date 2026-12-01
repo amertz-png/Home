@@ -93,7 +93,8 @@ export function additiveOverPassthrough(material) {
   material.transparent = true; material.blending = THREE.CustomBlending; material.blendEquation = THREE.AddEquation;
   material.blendSrc = THREE.SrcAlphaFactor; material.blendDst = THREE.OneFactor;
   material.blendSrcAlpha = THREE.ZeroFactor; material.blendDstAlpha = THREE.OneFactor;
-  material.depthWrite = false; material.needsUpdate = true; return material;
+  material.depthWrite = false; material.forceSinglePass = true; material.needsUpdate = true; return material; // single pass: three draws a
+  // transparent double-sided material twice (back faces, then front) and re-evaluates its program parameters for each
 }
 
 // =====================================================================================================================
@@ -326,7 +327,7 @@ export class Mood {
     // --- shafts ---
     const sU = this.shaftUniforms = { uColor: { value: new THREE.Vector3(0.36, 0.50, 0.78) }, uIntensity: { value: 0.22 }, uTime: { value: 0 }, uErase: { value: 0 } };
     this.shaftMat = new THREE.ShaderMaterial({ name: 'MoodShaft', uniforms: sU, vertexShader: SHAFT_VERT, fragmentShader: SHAFT_FRAG, side: THREE.DoubleSide, toneMapped: false, fog: false,
-      transparent: true, depthWrite: false, depthTest: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+      transparent: true, forceSinglePass: true, depthWrite: false, depthTest: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
     this.shaftEraseMat = new THREE.ShaderMaterial({ name: 'MoodShaftErase', uniforms: sU, defines: { MOOD_ERASE: 1 }, vertexShader: SHAFT_VERT, fragmentShader: SHAFT_FRAG, side: THREE.DoubleSide, toneMapped: false, fog: false,
       transparent: false, depthWrite: false, depthTest: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
     this.shafts = new THREE.Mesh(new THREE.BufferGeometry(), this.shaftMat); this.shafts.frustumCulled = false; this.shafts.renderOrder = RENDER_ORDER.SHAFT; this.shafts.visible = false; scene.add(this.shafts);

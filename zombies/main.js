@@ -152,7 +152,9 @@ function disposeTree(root) {
   });
 }
 // Canvas UI is display-referred: never tone mapped or graded.
-function uiPanel(p) { p.mesh.material.toneMapped = false; return p; }
+// Single pass: three.js draws a transparent double-sided material twice (back, then front faces) and re-evaluates its
+// program for each; a flat panel needs neither.
+function uiPanel(p) { p.mesh.material.toneMapped = false; p.mesh.material.forceSinglePass = true; return p; }
 // fx -> audio: surface impacts and debris bounces (kind = surface or debris kind, p = power or bounce speed)
 const IMP_OPTS = { gain: AUDIO_GAME.impactGain }, GLASS_OPTS = { gain: 0.5, pitch: 1.9 }, MAG_OPTS = { gain: 0.35, pitch: 0.65 }, CHIP_OPTS = { gain: 0.25, pitch: 1.3 };
 function fxSound(kind, x, y, z, p) {
@@ -290,7 +292,7 @@ const panelAtlas = (() => {
   const pw = Math.round(PANEL.w * PANEL.ppm), ph = Math.round(PANEL.h * PANEL.ppm), rows = Math.ceil(WALL_ORDER.length / PANEL.cols);
   const c = document.createElement('canvas'); c.width = pw * PANEL.cols; c.height = ph * rows;
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, toneMapped: false }); mat.name = 'stationPanels';
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false }); mat.name = 'stationPanels';
   shared.add(tex); shared.add(mat);
   return { tex, mat, pw, ph, W: c.width, H: c.height, cell: (i) => new THREE.Vector2((i % PANEL.cols) * pw, (Math.floor(i / PANEL.cols)) * ph) };
 })();
@@ -880,7 +882,7 @@ const nextVolume = () => MOOD.volumeSteps[(nearest(MOOD.volumeSteps, settings.vo
 
 // ---- in-headset menu + tutorial
 const menu = (() => {
-  const ui = new UIPanel(1.3, 0.86, 1000); ui.mesh.visible = false; ui.mesh.renderOrder = 70; ui.p.mesh.material.depthTest = false; ui.p.mesh.material.toneMapped = false; ui.cursor.material.toneMapped = false; scene.add(ui.mesh);
+  const ui = new UIPanel(1.3, 0.86, 1000); ui.mesh.visible = false; ui.mesh.renderOrder = 70; ui.p.mesh.material.depthTest = false; ui.p.mesh.material.toneMapped = false; ui.p.mesh.material.forceSinglePass = true; ui.cursor.material.toneMapped = false; scene.add(ui.mesh);
   Object.assign(ui.theme, { bg: 'rgba(14,10,10,0.94)', btn: '#3a2320', btnOn: '#b3392c', btnHover: '#5a322c' });
   let page = 'main';
   const W = 1300, H = 860, btn = (x, y, w, label, onClick, on, font = 30) => ({ x, y, w, h: 74, label, onClick, on, font });

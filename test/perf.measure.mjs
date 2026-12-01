@@ -9,6 +9,8 @@
 //   --seed 12345 --viewport 320x180 --repeats 1 (>1: per-frame minimum of identical repeats) --only A_menu,C_heavy
 //   --tiers low,medium,high,ultra | none (extra C runs; only when the hook has setTier) --no-xr --xr-tier medium
 //   --heavy 24 / --heavy-xr 20 (C zombie count when the build has no quality tiers) --alloc (sampling heap profiler pass)
+//   XR_G_govstep (current build only): XR C on quality 'auto' with a Quest user agent (auto = medium), one governor step
+//                mid-window; reports the step frame and any program linked from then on
 //   --shots (PNG per scenario next to --out) --no-isolate (skip the COOP/COEP headers added for a 5 us timer)
 //   --no-drain (do not gl.finish() between frames; then SwiftShader back-pressure leaks into the JS timings)
 //   IWER=<dir with build/iwer.min.js> or --iwer <dir>; NODE_GLOBAL=<global node_modules holding playwright>
@@ -67,6 +69,11 @@ function installAdapter() {
     // ---- quality tiers (current build only)
     tier() { const z = Z(); return z.ctx && z.ctx.quality ? z.ctx.quality.name : null; },
     setTier(name) { const z = Z(); if (typeof z.setTier !== 'function') return false; z.setTier(name); return A.tier() === name; },
+    /** what the automatic governor does when frames run late: one tier down, flagged 'governor' (mid-round rules apply) */
+    governorStep() {
+      const z = Z(), order = ['low', 'medium', 'high', 'ultra'], i = order.indexOf(A.tier()); if (typeof z.setTier !== 'function' || i <= 0) return null;
+      z.setTier(order[i - 1], 'governor'); return A.tier();
+    },
     /** quality.maxZombies of the active tier, or `fallback` for a build without tiers; never more than the pool */
     maxZombies(fallback) { const z = Z(), q = z.ctx && z.ctx.quality; return Math.min(z.zombies.length, q && q.maxZombies ? q.maxZombies : fallback); },
     poolSize() { return Z().zombies.length; },
@@ -135,6 +142,14 @@ function installAdapter() {
         if (p.hp < 3 || !p.mesh.visible) { p.hp = 3; if ('pull' in p) p.pull = 0; if ('jolt' in p) p.jolt = 0; p.mesh.visible = true; p.mesh.position.copy(p.mesh.userData.home); p.mesh.rotation.z = p.mesh.userData.rz; }
       }
     },
+    /** pools against their quality caps (current build; null on a build without them): checked after every stress scenario */
+    pools() {
+      const z = Z(), c = z.ctx, q = c && c.quality; if (!q || !z.fx || !z.fx.stats || !z.zs || !z.zs.stats) return null;
+      const f = z.fx.stats(), zs = z.zs.stats(), a = z.audio && z.audio.stats, sum = (o) => (o ? Object.values(o).reduce((x, y) => x + (+y || 0), 0) : 0);
+      return { tier: q.name, corpses: zs.corpses, corpseCap: q.corpses, ragdolls: zs.ragdolls, ragdollCap: q.ragdolls, gibs: zs.gibs, gibCap: q.gibs,
+        decals: z.fx.decals && z.fx.decals.liveCount ? [0, 1, 2, 3, 4].reduce((x, k) => x + z.fx.decals.liveCount(k), 0) : null, decalCap: sum(f.decals), decalTier: q.decals, particles: f.solid + f.glow, particleCap: f.solidCap + f.glowCap, voices: a ? a.voices : null, peakVoices: a ? a.peakVoices : null, voiceCap: q.voices,
+        lod0: zs.horde ? zs.horde.lod0 : null, lod0Cap: q.lod0Max };
+    },
     /** small state summary (end state + determinism fingerprint) */
     state() { const z = Z(), G = z.G, c = A.counts(); return { state: G.state, round: G.round, kills: G.kills, heads: G.heads, points: G.points, shots: Math.round(st.shots), alive: c.alive, dying: c.dying, openings: z.R.openings.length, stations: z.R.stations.length, tier: A.tier() }; },
   };
@@ -195,6 +210,10 @@ function installScenarios() {
       },
     },
     XR_C_heavy: { ...heavy, title: 'XR C · heavy horde (stereo)', xr: true },
+    XR_G_govstep: { ...heavy, title: 'XR G · governor step mid-wave', xr: true,
+      note: 'C in the emulated Quest 3 session on quality "auto" (a Quest user agent, so auto resolves to medium); 60 frames into the measured window the governor steps one tier down (medium -> low), as it does when frames run late. "recompile? no" means the step linked no shader program.',
+      setup(A, cfg) { const r = heavy.setup(A, cfg); this.stepAt = cfg.warm + 60; this.stepped = null; return r; },
+      tick(A, f) { heavy.tick(A, f); if (f === this.stepAt) this.stepped = A.governorStep(); } },
   };
 }
 
@@ -339,6 +358,8 @@ const CFG = {
 };
 CFG.stepMs = 1000 / CFG.hz;
 const BUDGET = { hz72: 1000 / 72, hz90: 1000 / 90, stereoCalls: 150, trisPerEye: 300000 };
+// Quest Browser user agent (makes quality "auto" resolve to the headset tier, as on the device)
+const QUEST_UA = 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/37.0 Chrome/132.0.0.0 VR Safari/537.36';
 
 const sortedOf = (a) => Float64Array.from(a).sort();
 const quant = (s, p) => (s.length ? s[Math.min(s.length - 1, Math.max(0, Math.ceil(p * s.length) - 1))] : 0);
@@ -382,7 +403,7 @@ function topAllocators(profile, frames) {
 
 async function runScenario(browser, job, iwerSrc, withAlloc) {
   const { name, base, tier } = job, isXR = !!job.xr, t0 = Date.now();
-  const ctx = await browser.newContext({ viewport: { width: CFG.viewport[0], height: CFG.viewport[1] }, deviceScaleFactor: 1 });
+  const ctx = await browser.newContext({ viewport: { width: CFG.viewport[0], height: CFG.viewport[1] }, deviceScaleFactor: 1, ...(job.ua ? { userAgent: job.ua } : {}) });
   if (CFG.isolate) { // COOP/COEP make the page cross-origin isolated: performance.now() then resolves 5 us instead of 100 us
     await ctx.route('**/*', async (route) => {
       try { const resp = await route.fetch(); await route.fulfill({ response: resp, headers: { ...resp.headers(), 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin', 'cache-control': 'no-store' } }); }
@@ -399,7 +420,7 @@ async function runScenario(browser, job, iwerSrc, withAlloc) {
   const run = (n) => { let id; return Promise.race([pg.evaluate((k) => window.__perf.run(k), n), new Promise((_, no) => { id = setTimeout(() => no(new Error(`timed out advancing ${n} frames in ${name}`)), 60000 + n * 4000); })]).finally(() => clearTimeout(id)); };
   const meta = await pg.evaluate(([nm, tier]) => {
     const P = window.__perf, A = window.__A; P.attach(A.renderer(), A.scene());
-    const applied = tier ? A.setTier(tier) : null;
+    const applied = tier && tier !== 'auto' ? A.setTier(tier) : null;
     return { title: window.__S[nm].title, note: window.__S[nm].note, caps: A.caps(), tierApplied: applied, timerResolutionMs: P.timerResolutionMs, isolated: P.isolated, hasMemory: P.hasMemory };
   }, [base, tier]);
   if (isXR) { // enter the emulated session and let the room scan finish, stepping deterministically
@@ -407,9 +428,9 @@ async function runScenario(browser, job, iwerSrc, withAlloc) {
     await pg.evaluate(() => { window.__perf.xr = true; window.__A.enterXR(); });
     let ok = false; for (let i = 0; i < 40 && !ok; i++) { await run(15); ok = await pg.evaluate(() => window.__A.xrPresenting() && window.__A.inMenu()); }
     if (!ok) throw new Error('emulated session / room scan never finished');
-    if (tier) meta.tierApplied = await pg.evaluate((t) => window.__A.setTier(t), tier);
+    if (tier && tier !== 'auto') meta.tierApplied = await pg.evaluate((t) => window.__A.setTier(t), tier);
   }
-  const setup = await pg.evaluate(([nm, cfg]) => { const S = window.__S[nm], A = window.__A, P = window.__perf; const r = S.setup(A, cfg) || {}; const f0 = P.frame; P.tick = (f) => S.tick(A, f - f0); return r; }, [base, { heavy: isXR ? CFG.heavyXR : CFG.heavy }]);
+  const setup = await pg.evaluate(([nm, cfg]) => { const S = window.__S[nm], A = window.__A, P = window.__perf; const r = S.setup(A, cfg) || {}; const f0 = P.frame; P.tick = (f) => S.tick(A, f - f0); return r; }, [base, { heavy: isXR ? CFG.heavyXR : CFG.heavy, warm: CFG.warm }]);
   await run(CFG.warm);
   const calibMs = (await pg.evaluate(() => window.__perf.calib())).medianMs;
   const mem0 = await pg.evaluate(() => window.__perf.memory());
@@ -417,9 +438,12 @@ async function runScenario(browser, job, iwerSrc, withAlloc) {
   await run(CFG.frames);
   const raw = await pg.evaluate(() => window.__perf.collect());
   const h1 = await pg.evaluate(() => { if (window.gc) { window.gc(); window.gc(); } return window.__perf.heap(); });
-  const after = await pg.evaluate(() => ({ memory: window.__perf.memory(), state: window.__A.state(), counts: window.__A.counts(), tickErr: window.__perf.tickErr }));
+  const after = await pg.evaluate((nm) => ({ memory: window.__perf.memory(), pools: window.__A.pools(), state: window.__A.state(), counts: window.__A.counts(), tickErr: window.__perf.tickErr, stepped: window.__S[nm].stepped || null, stepAt: window.__S[nm].stepAt || null }), base);
   if (after.tickErr) throw new Error(`scenario ${name} tick failed: ${after.tickErr}`);
-  const res = { name, base, tier: tier || null, xr: isXR, ...meta, setup, raw, heapGc: { start: h0, end: h1 }, memoryStart: mem0, memory: after.memory, endState: after.state, endCounts: after.counts, calibMs, pageErrors: errs.slice(0, 5) };
+  const res = { name, base, tier: tier || null, xr: isXR, ...meta, setup, raw, heapGc: { start: h0, end: h1 }, memoryStart: mem0, memory: after.memory, pools: after.pools, endState: after.state, endCounts: after.counts, calibMs, pageErrors: errs.slice(0, 5) };
+  if (after.stepAt) { // governor-step scenario: the step frame itself (index in the measured window) and what it did
+    const k = after.stepAt - CFG.warm; res.govStep = { to: after.stepped, frameMs: raw.total[k] ?? null, links: raw.links[k] ?? null, nextFrameMs: raw.total[k + 1] ?? null, linksAfter: raw.links.slice(k).reduce((a, b) => a + b, 0) };
+  }
   res.fingerprint = fnv([raw.calls, raw.tris, raw.glDraws, after.state]);
   if (withAlloc && CFG.alloc) { // separate pass, kept out of the timed frames: sampling allocation profiler
     const cdp = await ctx.newCDPSession(pg); await cdp.send('HeapProfiler.enable');
@@ -464,6 +488,11 @@ function markdown(R) {
     L.push('', '### Top allocators (sampling heap profiler, separate pass)', '');
     for (const s of S) if (s.allocations) { L.push(`- **${s.title}${s.tier && !s.xr ? ' @' + s.tier : ''}** ${f1(s.allocations.sampledKBPerFrame)} KB/frame: ` + s.allocations.top.slice(0, 5).map((t) => `${f1(t.kbPerFrame)} \`${t.where}\``).join('; ')); }
   }
+  if (S.some((s) => s.pools)) {
+    L.push('', '### Pools against their tier caps (end of the scenario)', '', '| Scenario | tier | full-detail bodies / lod0Max | corpses / cap | ragdolls / cap | gibs / cap | decals live / cap | particles live / pool | voices now, peak / cap |', '|---|---|--:|--:|--:|--:|--:|--:|--:|');
+    for (const s of S) if (s.pools) { const p = s.pools; L.push(`| ${s.title}${s.tier && !s.xr ? ' @' + s.tier : ''} | ${p.tier} | ${p.lod0} / ${p.lod0Cap} | ${p.corpses} / ${p.corpseCap} | ${p.ragdolls} / ${p.ragdollCap} | ${p.gibs} / ${p.gibCap} | ${p.decals} / ${p.decalCap} (tier ${p.decalTier}) | ${p.particles} / ${p.particleCap} | ${p.voices}, ${p.peakVoices} / ${p.voiceCap} |`); }
+  }
+  for (const s of S) if (s.govStep) L.push('', `**Governor step** (${s.title}): stepped to ${s.govStep.to || 'nothing'}; step frame ${f2(s.govStep.frameMs)} ms (next ${f2(s.govStep.nextFrameMs)} ms, scenario mean ${f2(s.ms.frame.mean)}); programs linked in the step frame ${s.govStep.links}, from the step to the end ${s.govStep.linksAfter}.`);
   L.push('', '### Scenarios', ''); for (const s of S) if (!s.tier || s.xr) L.push(`- **${s.title}**: ${s.note}`);
   L.push('', `Budgets (Quest 3): frame ${f1(BUDGET.hz72)} ms at 72 Hz / ${f1(BUDGET.hz90)} ms at 90 Hz for everything, JS and GPU; <= ~${BUDGET.stereoCalls} draw calls per frame in stereo; <= ~${BUDGET.trisPerEye / 1000}k triangles per eye. See test/perf/README.md for how far these headless numbers carry.`);
   if (R.comparison) L.push('', R.comparison);
@@ -499,6 +528,7 @@ async function main() {
   const jobs = ['A_menu', 'B_light', 'C_heavy', 'D_effects', 'E_corpses'].map((n) => ({ name: n, base: n }));
   if (caps.setTier && CFG.tiers !== 'none') for (const t of CFG.tiers.split(',')) jobs.push({ name: 'C_heavy@' + t, base: 'C_heavy', tier: t });
   if (CFG.xr) jobs.push({ name: 'XR_C_heavy', base: 'XR_C_heavy', xr: true, tier: caps.setTier ? CFG.xrTier : null });
+  if (CFG.xr && caps.setTier) jobs.push({ name: 'XR_G_govstep', base: 'XR_G_govstep', xr: true, tier: 'auto', ua: QUEST_UA }); // needs tiers + the governor
   const sel = CFG.only ? jobs.filter((j) => CFG.only.split(',').includes(j.name) || CFG.only.split(',').includes(j.base)) : jobs;
   const iwerSrc = sel.some((j) => j.xr) ? fs.readFileSync(path.join(CFG.iwer, 'build/iwer.min.js'), 'utf8') : '';
   const out = { label: CFG.label, date: new Date().toISOString(), url: CFG.url, page: CFG.page, frames: CFG.frames, warm: CFG.warm, stepMs: CFG.stepMs, hz: CFG.hz, seed: CFG.seed, viewport: CFG.viewport, repeats: CFG.repeats, drain: CFG.drain, caps, budget: BUDGET,

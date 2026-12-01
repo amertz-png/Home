@@ -9,6 +9,7 @@ This file is the contract every module is written against. If you change an inte
 - **No per-frame allocation** in update paths: no `new`, array/object literals, closures, `.map/.filter/.slice`, or string building per frame. Use module-level scratch objects. Each module owns its own scratch vectors (never share temps across modules).
 - **Pool and cap everything** that can grow (zombies, corpses, ragdolls, gibs, decals, particles, casings, projectiles, audio voices). Caps come from the active quality tier.
 - **Fixed light count**: lights are created once; animate intensity instead of adding/removing (changing the count recompiles every lit material).
+- **One material, one kind of object**: never share a material between objects whose program parameters differ (a `Mesh` and an `InstancedMesh` / `SkinnedMesh`, different `receiveShadow`, vertex colours with 3 vs 4 components). three.js then re-evaluates the program for every draw of either object every frame (garbage and CPU; System 6 found the yard's props + trees doing it). Clone the material instead: same program, no thrash.
 - **Data-driven**: every tunable number lives in `zombies/data/*.js`, not in logic files.
 - **Module identity**: every internal import carries the same `?v=N` query (currently `?v=3`), e.g. `import { ctx } from '../core/ctx.js?v=3'`. A mismatched specifier loads a second copy of the module. `tools/version.mjs` rewrites all of them at release. Node tests import the same files without a query (pure modules must not depend on singletons created elsewhere).
 - **Pure modules** (no three.js, no DOM; unit-tested in Node): `room/room.js`, `zombie/skeleton.js`, `data/*`, and any maths helpers. Keep them that way.
@@ -71,6 +72,8 @@ zombies/
     props.js            reactive props on the real floor (bottles, cans, boxes, lantern) + the swinging work light
     environment.js      System 5 glue: builds / disposes the three per room, props ballistics hook, board wear,
                         ambience beds per phase + per opening, reverb zones, work-light flicker on the darkness
+    racks.js            System 6: every wall-rack display gun of a room merged into one mesh (sway in the vertex shader),
+                        cheap display LOD on low / medium with the nearest rack swapped to full detail
   zombie/
     skeleton.js         18-bone rig, FK/IK, look-at, Verlet ragdoll, hit zones (pure)
     body.js             procedural skinned body + gear meshes, variants
@@ -114,7 +117,7 @@ export const ctx = {
 ```
 
 `ctx.fn` holds functions whose call graph is cyclic, registered by whichever module owns them:
-`hurtZombie(z, amount, opts)`, `killZombie(z, opts)`, `maybeDrop(z)`, `hitPlank(op, plank, amount)`, `fuseTick(pos)`, System 5 hooks `rayProps(origin, dir, maxT) -> t` (with `rayProps.hit = { p, n, surface, pen, prop }`) and `hitProp(prop, point, dir, power)` (registered by `main.js` from `room/environment.js`), `explode(pos, radius, dmg, color, hand)`, `hurtPlayer(amount, fromPos)`, `award(points, atPos)`, `wallHit(origin, dir, maxT)`, `rayZombies(origin, dir, range, fat)`, `say(title, sub, secs, color)`, `giveWeapon(wi, hand)`, `equip(hand, slot)`, `interact(station, hand)`, `repairPlank(p)`, `repairAll()`, `newGame()`, `gameOver()`, `clearField()`.
+`hurtZombie(z, amount, opts)`, `killZombie(z, opts)`, `maybeDrop(z)`, `hitPlank(op, plank, amount)`, `fuseTick(pos)`, `prewarm(root)` (System 6, main.js: compiles the shader programs a governor step-down can switch to, for `root` or the whole scene; weapon/rig.js calls it for every gun model it builds), System 5 hooks `rayProps(origin, dir, maxT) -> t` (with `rayProps.hit = { p, n, surface, pen, prop }`) and `hitProp(prop, point, dir, power)` (registered by `main.js` from `room/environment.js`), `explode(pos, radius, dmg, color, hand)`, `hurtPlayer(amount, fromPos)`, `award(points, atPos)`, `wallHit(origin, dir, maxT)`, `rayZombies(origin, dir, range, fat)`, `say(title, sub, secs, color)`, `giveWeapon(wi, hand)`, `equip(hand, slot)`, `interact(station, hand)`, `repairPlank(p)`, `repairAll()`, `newGame()`, `gameOver()`, `clearField()`.
 
 Events (emit sparingly; arguments are positional):
 `sessionStart(mode)`, `sessionEnd()`, `roomBuilt()`, `roundStart(n)`, `shot(hand, weapon)`, `impact(surface, pos, normal, dir, power)`, `zombieHit(z, zone, amount)`, `zombieKilled(z, opts)`, `playerHurt(amount)`, `purchase(station)`, `settingsChanged(key)`, `qualityChanged(tierName)`, `reload(hand, step)` (every reload.js event of a hand's gun: mag_out, mag_in, slide_back, dry_fire …).
@@ -128,6 +131,7 @@ Events (emit sparingly; arguments are positional):
 | Key | Values | Default |
 | --- | --- | --- |
 | `quality` | `auto`, `low`, `medium`, `high`, `ultra` | `auto` |
+| `refresh` | `'72'`, `'90'` (Hz asked of the headset when the browser lists it; re-asked when changed mid-session) | `'72'` |
 | `difficulty` | `easy`, `normal`, `insane` | `normal` |
 | `blackout` | 0–0.85 (Off / Dim / Dark presets) | 0.45 |
 | `flash` | 0–1 muzzle/explosion flash strength on the real room | 0.6 |
@@ -145,10 +149,12 @@ Events (emit sparingly; arguments are positional):
 ```js
 { name, renderScale, foveation, shadows /*0 off,1 on*/, shadowMap, env /*PMREM on*/, maxZombies, corpses, ragdolls,
   particles /*multiplier*/, decals, gibs, casings, glowSprites, shafts, darknessRoom /*per-plane lit darkness*/,
-  hrtfVoices, voices, reverb, animLodNear, animLodFarHz, bodyLod /*distance to switch*/ }
+  hrtfVoices, voices, reverb, animLodNear, animLodFarHz, bodyLod /*distance to switch*/,
+  lod0Max /*most full-detail bodies (the nearest)*/, lod1Shadow /*LOD1 bodies, gear, gibs cast shadows*/,
+  handDetail /*'high'|'low'|'min' glove + sleeve mesh*/, rackDetail /*0 cheap rack LOD, 1 full*/, textures /*'low'|'medium'|'high'*/ }
 ```
 
-`renderScale` only applies when a session starts. `foveation` and everything else apply immediately. The governor in `core/quality.js` steps `auto` down a tier when the 3-second average frame time exceeds the refresh budget, and never steps up during a round.
+`renderScale` only applies when a session starts; `textures` and the glove / gun / skin shader sample counts at load or when chosen in the settings. `foveation` and everything else apply immediately. The governor in `core/quality.js` steps `auto` down a tier when the 3-second average frame time exceeds the refresh budget (1.15 x 13.9 ms at 72 Hz, 11.1 ms at 90 Hz), and never steps up during a round. A step must never link a shader program (System 6): everything it changes is a count, a distance, a uniform, a geometry swap or a `castShadow` flag, and the programs that do differ between tiers (lit materials without the flashlight shadow map, the darkness shader's flash-point / opening counts) are compiled ahead by `ctx.fn.prewarm` after every room build, quality choice and gun build while the quality setting is `auto`. `test/perf.measure.mjs` scenario `XR_G_govstep` checks it. The perf HUD (`settings.perfHud`) shows the frame interval against the budget, the main-thread ms of the frame callback, draw calls / triangles (both eyes, shadow pass included) and the programs linked since the session started.
 
 ## 6. Zombies
 

@@ -570,7 +570,10 @@ export function createYard(scene, openings, { quality = 'medium', materials = nu
   // trees (one instanced mesh, instances ordered by tier)
   treeList.sort((a, b) => a.tier - b.tier);
   const treeGeo = deadTreeGeometry(YARD.seed + 11), treeTierEnd = [0, 1, 2, 3].map((t) => treeList.filter((x) => x.tier <= t).length);
-  const trees = new THREE.InstancedMesh(treeGeo, propMat, Math.max(1, treeList.length)); trees.name = 'yardTrees';
+  // own material instance: one material shared by a Mesh and an InstancedMesh makes three.js re-evaluate the program
+  // parameters (instancing on / off) for every draw of either, every frame (garbage + CPU); a clone keeps one program each
+  const treeMat = propMat.clone(); treeMat.onBeforeCompile = propMat.onBeforeCompile; treeMat.customProgramCacheKey = propMat.customProgramCacheKey; treeMat.name = 'yardTrees';
+  const trees = new THREE.InstancedMesh(treeGeo, treeMat, Math.max(1, treeList.length)); trees.name = 'yardTrees';
   treeList.forEach((x, i) => trees.setMatrixAt(i, x.m)); trees.count = treeList.length; trees.instanceMatrix.needsUpdate = true; trees.computeBoundingSphere(); group.add(trees);
 
   // ground decals (tier ordered)
@@ -604,7 +607,7 @@ export function createYard(scene, openings, { quality = 'medium', materials = nu
   const atmosGeo = new THREE.BufferGeometry();
   if (aB.pos.length) { atmosGeo.setAttribute('position', new THREE.Float32BufferAttribute(aB.pos, 3)); atmosGeo.setAttribute('uv', new THREE.Float32BufferAttribute(aB.uv, 2)); atmosGeo.setAttribute('aCard', new THREE.Float32BufferAttribute(aB.card, 4)); atmosGeo.setAttribute('aCardN', new THREE.Float32BufferAttribute(aB.cn, 3)); atmosGeo.computeBoundingSphere(); }
   const atmosMat = new THREE.ShaderMaterial({
-    name: 'yardAtmos', transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    name: 'yardAtmos', transparent: true, forceSinglePass: true, depthWrite: false, side: THREE.DoubleSide, // flat cards: one pass
     uniforms: Object.assign({ uHorde: { value: hTex }, uCardCol: { value: new THREE.Vector3().fromArray(YARD.fogCardColor).multiplyScalar(YARD.fogGain) }, uHordeCol: { value: new THREE.Vector3().fromArray(YARD.hordeColor) }, uHordeFog: { value: YARD.hordeFog },
       uFogCard: { value: new THREE.Vector4(YARD.fogCardAlpha, YARD.fogDrift, YARD.fogGroundFade, YARD.fogNearFade[0]) }, uHordeP: { value: new THREE.Vector4(YARD.hordeFigures, YARD.hordeSway, YARD.hordeDrift / (2 * YARD.hordeHalfWidth), YARD.hordeAlpha) }, uMoodGrade: gradeUniform }, U),
     vertexShader: ATMOS_VERT, fragmentShader: '#include <common>\n' + YARD_GLSL.replace('varying vec3 vYW;', '') + ATMOS_FRAG,
@@ -659,7 +662,7 @@ export function createYard(scene, openings, { quality = 'medium', materials = nu
   function dispose() {
     scene.remove(group);
     for (const m of [ground, props, trees, decals, glow, atmosMesh, cap]) if (m) m.geometry.dispose();
-    for (const m of [groundMat, propMat, decalMat, glowMat, atmosMat, capMat]) if (m) m.dispose();
+    for (const m of [groundMat, propMat, treeMat, decalMat, glowMat, atmosMat, capMat]) if (m) m.dispose();
     decalTex.dispose(); hTex.dispose(); trees.dispose();
   }
   return { group, update, setQuality, dispose, stats, lamps, uniforms: U, meshes: { ground, props, trees, decals, glow, atmos: atmosMesh, cap } };

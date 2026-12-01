@@ -23,8 +23,8 @@ export const QUALITY = {
     glowSprites: 8,       // glow sprite pool size (fake bloom)
     shafts: 0,            // light-shaft cards per axis per opening (0 = none)
     darknessRoom: 0,      // per-plane lit darkness on the real room: 0 = full-view layer only
-    hrtfVoices: 4,        // nearest voices that get HRTF panning
-    voices: 16,           // most audio voices playing at once
+    hrtfVoices: 2,        // nearest voices that get HRTF panning
+    voices: 14,           // most audio voices playing at once
     reverb: 0,            // convolution reverb send: 0 off, 1 on
     animLodNear: 4,       // metres within which zombies animate every frame
     animLodFarHz: 15,     // animation rate for zombies beyond animLodNear
@@ -54,8 +54,8 @@ export const QUALITY = {
     glowSprites: 16,      // glow sprite pool size (fake bloom)
     shafts: 1,            // light-shaft cards per axis per opening (0 = none)
     darknessRoom: 1,      // per-plane lit darkness on the real room: 0 = full-view layer only
-    hrtfVoices: 6,        // nearest voices that get HRTF panning
-    voices: 24,           // most audio voices playing at once
+    hrtfVoices: 4,        // nearest voices that get HRTF panning
+    voices: 20,           // most audio voices playing at once
     reverb: 1,            // convolution reverb send: 0 off, 1 on
     animLodNear: 6,       // metres within which zombies animate every frame
     animLodFarHz: 20,     // animation rate for zombies beyond animLodNear
