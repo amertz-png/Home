@@ -141,5 +141,50 @@ for (const q of ['low', 'medium', 'high', 'ultra']) {
   clean('behaviour');
   await pg.close();
 }
+// ---------------------------------------------------------------- 3. wired into the game (System 5 integration, 480x270)
+{
+  const pg = await b.newPage({ viewport: { width: 480, height: 270 } }), errs = [];
+  pg.on('pageerror', (e) => errs.push('pageerror: ' + (e.stack || e))); pg.on('console', (m) => { if (m.type() === 'error' || (m.type() === 'warning' && /shader|program|WebGL: /i.test(m.text()) && !IGNORE.test(m.text()))) errs.push(`${m.type()}: ${m.text().slice(0, 600)}`); });
+  await pg.goto(`${url}/zombies/`); await pg.waitForFunction(() => window.__z && document.getElementById('enter-desktop')); await pg.click('#enter-desktop');
+  const ev = (f, a) => pg.evaluate(f, a);
+  await ev(() => { const z = window.__z; z.newGame(); z.G.timer = 0.2; window.__hp = setInterval(() => { z.G.hp = z.G.maxHp; }, 50); });
+  await pg.waitForFunction(() => window.__z.G.state === 'wave', null, { timeout: 60000 });
+  const g = await ev(async () => {
+    const z = window.__z, e = z.env, THREE = z.THREE, out = {}, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    z.G.toSpawn = 0; for (const q of z.zombies) if (q.state !== 'dead' && q.state !== 'dying') z.ctx.fn.killZombie(q, { noPoints: true });
+    out.built = !!(e.yard && e.dressing && e.props) && [e.yard.group, e.dressing.group, e.props.group].every((gr) => gr.parent === z.scene);
+    out.phase = e.phase;
+    // a pistol round at a bottle goes through weapon/fire.js -> ctx.fn.rayProps / hitProp
+    const bottle = e.props.list.find((p) => p.kind === 'bottle' && p.enabled && p.alive), from = new THREE.Vector3(bottle.pos.x * 0.3, 1.2, bottle.pos.z * 0.3), dir = bottle.pos.clone().sub(from).normalize();
+    const it = z.G.inv[0], w = z.WEAPONS[it.wi]; z.ballistics.hitscan(from, dir, w, it, z.hands[0], w.dmg, 1, 1); out.bottleAlive = bottle.alive;
+    // a zombie hitting the boards wears them; a break drops rubble inside
+    const op = z.R.openings[0], pl = op.planks.find((p) => p.hp > 0), rub0 = e.dressing.stats().rubble;
+    z.ctx.fn.hitPlank(op, pl, 1); out.wear1 = pl.wear; const c = pl.mesh.geometry.attributes.color; out.colorMin = Math.min(...c.array);
+    z.ctx.fn.hitPlank(op, pl, 5); out.rubble = [rub0, e.dressing.stats().rubble];
+    for (let i = 0; i < 4; i++) await frame();
+    // fog over a body outside matches the yard's own curve; a crawler inside leaves blood smears
+    const walker = z.spawnZombie('walker', z.R.openings[1], 1); for (let i = 0; i < 3; i++) await frame(); out.fogNow = [walker.depth, walker.fog];
+    // rebuild the room: the old yard / dressing / props leave the scene
+    const before = z.scene.children.length, oldYard = e.yard.group; z.applyScan([]); out.sceneDelta = z.scene.children.length - before; out.oldYardGone = oldYard.parent === null; out.rebuilt = !!e.yard && e.yard.group !== oldYard;
+    // new game: wear and props reset
+    z.newGame(); out.wearAfterNew = Math.max(...z.R.openings.flatMap((o) => o.planks.map((p) => p.wear))); out.propsHome = e.props.list.every((p) => p.kind === 'work' || p.alive);
+    // the yard draw is scissored to the openings on screen: looking up at the ceiling from the middle of the room draws none of it
+    let cx = 0, cz = 0; for (const w2 of z.R.walls) { cx += w2.c.x / z.R.walls.length; cz += w2.c.z / z.R.walls.length; } z.camera.position.set(cx, 1.5, cz); z.look.yaw = 0; z.look.pitch = 1.4;
+    await frame(); await frame(); const gl = z.renderer.getContext(), ground = e.yard.meshes.ground; let box = null; const f0 = ground.onBeforeRender; ground.onBeforeRender = (r, sc, cam) => { f0(r, sc, cam); box = Array.from(gl.getParameter(gl.SCISSOR_BOX)); };
+    await frame(); ground.onBeforeRender = f0; out.wallScissor = box; out.scissorOff = !gl.isEnabled(gl.SCISSOR_TEST);
+    return out; });
+  const fogWant = await ev(async (d) => (await import('/zombies/room/yard.js?v=3')).yardFogAmount(d, 1), g.fogNow[0]);
+  console.log('  game:', JSON.stringify(g), 'fog want', fogWant.toFixed(3));
+  assert.ok(g.built, 'yard, dressing and props built into the scene'); assert.ok(g.phase === 'wave' || g.phase === 'waveLate', 'ambience phase follows the game');
+  assert.equal(g.bottleAlive, false, 'a hitscan round shatters a bottle (fire.js -> rayProps / hitProp)');
+  assert.ok(g.wear1 > 0 && g.colorMin < 1, 'a board hit wears the board'); assert.ok(g.rubble[1] > g.rubble[0], 'a broken board drops rubble inside');
+  assert.ok(Math.abs(g.fogNow[1] - Math.min(0.95, fogWant)) < 0.03, `zombie fog follows the yard curve (${g.fogNow[1]} vs ${fogWant})`);
+  assert.ok(g.oldYardGone && g.rebuilt && g.sceneDelta === 0, 'a rebuild disposes the old yard / dressing / props');
+  assert.ok(g.wearAfterNew === 0 && g.propsHome, 'new game resets board wear and props');
+  assert.ok(g.wallScissor && g.wallScissor[2] * g.wallScissor[3] === 0 && g.scissorOff, `no yard drawn when no opening is in view (scissor ${g.wallScissor}), scissor test restored`);
+  assert.deepEqual(errs, [], 'no page errors in the game');
+  ok('game integration: props hook, board wear + dressing, zombie fog, rebuild / new game, scissor');
+  await pg.close();
+}
 await b.close();
 console.log('env.verify: all checks passed');

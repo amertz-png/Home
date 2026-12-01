@@ -291,8 +291,8 @@ export const ENV_GAME = {
 // ---------------------------------------------------------------------------------------------------------------------
 export const TRAIL = {
   step: 0.34,                // metres of crawling between smears
-  size: [0.24, 0.34],        // smear width (metres; the smear is 1.6x as long, so they overlap into a trail)
-  alpha: [0.55, 0.9],        // opacity range
+  size: [0.2, 0.28],         // smear width (metres; the smear is 2.2x as long, so they overlap into a trail)
+  alpha: [0.5, 0.85],        // opacity range
   maxDepth: 0.4,             // only from this far outside the wall plane inward (the real floor and the threshold)
   maxFog: 0.05,              // never under yard fog
   lateral: 0.05,             // metres of random side jitter per smear

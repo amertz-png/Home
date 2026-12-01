@@ -168,7 +168,7 @@ export function createEnvironment({ scene, materials, fx, audio, mood, settings,
     }
     if (!amb.started && !amb.pending && audio.ctx && ctx.time.t > amb.retryAt) startAmbience(); // no AudioContext yet, or the beds were not baked
     // boards left per opening -> how open each outdoor bed is, and how much of the room's reverb is left
-    if (!R) return; let sig = 0; for (let i = 0; i < R.openings.length; i++) { const op = R.openings[i]; for (const p of op.planks) if (p.hp > 0) sig += 1 + i * 7; }
+    if (!R) return; let sig = 0; for (let i = 0; i < R.openings.length && i < MAX_AMB; i++) { let left = 0; for (const p of R.openings[i].planks) if (p.hp > 0) left++; sig = sig * 8 + left; } // boards left per opening (<= 7 each)
     if (sig === amb.boards) return; amb.boards = sig;
     const n = Math.min(MAX_AMB, R.openings.length); let openSum = 0; ambView.length = 0;
     for (let i = 0; i < n; i++) {

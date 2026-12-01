@@ -136,7 +136,7 @@ Each numbered system is one commit (or a short run of commits) so it can be reve
 - [!] **2. Zombies** — done and tested in headless Chromium and the IWER emulator; motion feel, attack readability and GPU cost need a headset (section 2)
 - [!] **3. Guns** — done and tested in headless Chromium and the IWER emulator (manual reload and two-hand grip driven with emulated controllers); feel, haptics, fit and GPU cost need a headset (section 3)
 - [!] **4. Player body** — done and tested in headless Chromium and the IWER emulator; hand fit against real hands, arm comfort and GPU cost need a headset (section 4)
-- [ ] **5. Environment polish**
+- [!] **5. Environment polish** — done and tested in headless Chromium and the IWER emulator; the look over passthrough, the ambience mix and GPU cost need a headset (section 5)
 - [ ] **6. Performance pass**
 - [ ] **7. Verification, debug menu, final report**
 
@@ -282,6 +282,36 @@ The procedural body is the default and the only body that ships. The GLB slot `z
 - The wall push-out pitch (high / low ready) by feel next to a real wall, e.g. while repairing boards.
 - GPU cost: 13.7k hand triangles + 4.3k arm triangles per eye (no longer in the shadow pass); the low tier halves the hand rings but only takes effect at session start or a quality chosen in the menu.
 
+## 5. Environment polish
+
+### What was done
+
+| Area | Result | Where |
+| --- | --- | --- |
+| Night yard | Every opening looks out onto a small real 3D night scene instead of a painted backdrop: PBR concrete path through mud with puddles, a broken fence with a gap at the lane, dead trees (one behind the end of each lane), a burnt-out car, a dumpster, trash clusters, a flickering sodium street lamp (emissive head, halo, light cone, a fake point light inside the yard shaders; no real light), drifting fog cards, a far horde-silhouette card and ground decals (blood trails and drag marks up to the threshold). Built with every room build, disposed explicitly (it lives under `scene`, not `room`), updated every frame, tier changes only change counts. The approach lanes stay clear to 11.5 m | `room/yard.js`, `room/environment.js` `build` |
+| Yard cost | Each yard draw is scissored to the screen rectangle of the openings in view (per eye in XR: the eye camera and viewport three.js is drawing), so nothing behind the real walls is rasterised; ground patches no longer overlap where another opening is nearer (3,840 → 3,058 triangles in the stand-in room) | `room/environment.js` `scissorRect`, `room/yard.js` `ownedElsewhere` |
+| Dressing | Splinters, nails (some bent), door kick plates and threshold, plaster and wood rubble, glass shards in window frames and on the sill, dust, blood trails and drag marks on the real floor, hand prints and smears on the frames, boot scuffs; 1–2 loose boards hanging from one nail swing when a board is torn off, rubble falls inside | `room/dressing.js`, `main.js` `hitPlank` → `env.plankBroken` |
+| Props | Bottles shatter (glass debris, glints, sound), cans ping and tumble, boxes get shoved and topple, the lantern is knocked over; all come to rest on the real floor. Placement is deterministic per room, away from openings, stations and corners. Bullets reach them through the `ctx.fn.rayProps` / `hitProp` hook in `weapon/fire.js` (bottle: glass penetration, can / lantern: prop, box: cardboard 0.25) | `room/props.js`, `room/environment.js` `rayProps`, `hitProp` |
+| Work light | A bulb hanging beside the first door on a cord from the scanned ceiling: a damped pendulum kicked by shots and by zombies hitting the boards of the nearest opening; it flickers while it swings, and every bright stutter lifts the room's darkness through `mood.flash` (× Settings › Flash intensity; Flash Off = no flicker on the room) | `room/props.js`, `room/environment.js` `onFlicker`, `boardHit` |
+| Board wear | Boards darken and redden as they are beaten (vertex colours on a clone of the timber material, patchy per vertex); a repaired board keeps 55 % of its wear; a new game resets it | `room/environment.js` `wear`, `main.js` `buildRoom` |
+| Blood trails | Crawlers (born crawling or legless) leave overlapping blood smears on the real floor under their hips from the threshold inward (fx decal kind `smear`, never under yard fog) | `zombie/ai.js` `bloodTrail`, `fx/decals.js` |
+| Zombie fog | Bodies outside use the yard's own fog curve (`yardFogAmount` at chest height; 0.64 at the 9 m spawn instead of 0.88), so a walker fades in exactly like the ground it stands on | `zombie/ai.js` `fogAt` |
+| Portal band | The sky texture clamps vertically (it used to wrap, filtering the top row against the bottom and drawing a grey band at the top of a door seen from close by) | `gfx.js` |
+| Ambience | Starts with the session (retried until the AudioContext and the bake are ready): indoor room tone, plus a wind + distant-horde pair per opening placed 1.5 m outside it at 1.2 m, low-passed and quieter while its boards are up (`open = 1 − boards left × 0.65`). Phases menu / intermission / wave / late wave (≤ 30 % left to spawn or ≥ 10 alive) / game over set the levels; the horde rises with the round (× 0.7 + 0.06 per round, max 1.35) | `room/environment.js` `updateAmbience`, `core/audio.js` |
+| Reverb zones | The room's indoor reverb thins (up to −30 %) as the openings are torn open; zombie voices and steps out in the yard use a small reverb send (0.12) instead of the room's, so the room's IR does not colour sounds that happen outside | `room/environment.js`, `zombie/ai.js` `vocal`, `step` |
+
+### Where each tuning value lives
+
+- `zombies/data/environment.js`: `YARD` (layout, lane clearance, fog curve, lamp and flicker, fog cards, horde card, per-tier counts, `groundOwnMargin`), `DRESSING`, `PROPS` (counts, sizes, rigid bodies, pendulum, sounds), `AMBIENCE` (levels per phase, board damping, source placement, late-wave thresholds, horde per round, reverb cut, yard send), `ENV_GAME` (fog gain, cardboard penetration, work-light kick from board hits, flicker flash, board wear, scissor margin), `TRAIL` (crawler blood trails).
+- `zombies/data/zombies.js` `ZOMBIE_AI.fogMax` / `fogHeight` (cap and read height of the yard fog over bodies); `zombies/fx/decals.js` `DECAL_KINDS.smear` (the decal itself).
+
+### Needs a headset
+
+- How the yard reads through real doors and windows over passthrough (fog density, lamp brightness, the horde card), and whether the dressing decals on the real floor and frames line up with the real room.
+- Props, the work light and the dressing sit on the scanned floor and walls: they can overlap real furniture (they collide with the floor and the wall planes only). The work light hangs from the scanned ceiling height beside the first door.
+- The flicker on the room's darkness (strobe strength and comfort), the ambience mix by ear (room tone, wind and horde levels per phase, how much the boards muffle), the yard reverb send.
+- GPU cost: yard ground (full PBR plus fog / lamp / path loops over up to 8 openings per pixel), fog cards and decals over passthrough; 17 extra draw calls per eye (yard 7, dressing 5, props 5), triangles in section 10.
+
 ## 8. Assets the owner needs to source
 
 Nothing license-clean and high-detail is reachable from the build environment (only `raw.githubusercontent.com` and the npm registry are reachable). The game therefore ships with procedural models and runs with **no** external assets. Each item below is an optional drop-in that replaces the procedural version.
@@ -312,7 +342,7 @@ The exact slot names and a manifest are documented in `zombies/assets/README.md`
 - Crawlers cross a window sill by raising their ground to the sill height (no dedicated crawl-over animation); zombies do not path around furniture; corpses collide with walls and the floor only (not furniture or each other).
 - Hit capsules are the canonical skeleton's radii scaled by size; fat variants get a thicker torso only as a fallback when the exact capsules miss.
 - `ARCHITECTURE.md` still places `VARIANTS` in `data/zombies.js` (they live in `data/variants.js`) and does not list `ctx.fn.maybeDrop / hitPlank / fuseTick` (documented in `zombie/ai.js`); `assets/README.md` still says the zombie loader "arrives with the zombie-body system".
-- Bullets do not damage the boards they pass through (the player's own barricade); props (System 5) only have a penetration hook (`ctx.fn.rayProps` / `hitProp`).
+- Bullets do not damage the boards they pass through (the player's own barricade). Props take hitscan rounds (System 5); projectiles, explosions and blades pass through them.
 - Wall holes for bullets that pass a board are drawn only where the round meets a solid surface; there is no exit hole on the far side of a board.
 - A governor step-down from medium to low mid-wave switches the flashlight shadow off, which recompiles lit materials once (a visible hitch at the moment the game is already struggling). The horde skin shader no longer adds to it: a governor step keeps its detail level (only a tier chosen in the settings changes it), but the mood fallback and `frameWood` programs still compile on that step (system 1).
 - Distant zombies (beyond `animLodNear`) carry their last pose with the root between animation updates: the body no longer steps, but a planted foot slides up to ~3 cm (runners ~8 cm) and settles back at each update. Raising `animLodFarHz` is the alternative if that reads worse in the headset.
@@ -321,6 +351,8 @@ The exact slot names and a manifest are documented in `zombies/assets/README.md`
 
 - **Display guns** on the wall racks are the full-detail models baked to one draw call (~3.6k triangles each, 43k for 12 racks, not in the shadow pass, one triplanar sample): the biggest triangle rise of systems 3+4 in the emulator (section 10); a reduced recipe or distance LOD belongs to the performance pass.
 - **Guns + body (systems 3, 4):** feel of recoil / lag / haptics, reload reach distances and hand fit need a headset (sections 3 and 4). Held gun models are built on first draw (a short hitch the first time a weapon or tier is drawn). Recoil from a shot reaches the muzzle on the next frame, so the rounds an automatic fires in the same long frame leave from one pose. The hand detail level is chosen at session start / in the menu, not on a governor step. Two-hand grabs need an empty hand (stick flick up); a blade hand can still do the reload work. The emulator's controller poses are synthetic: the belt zones and the magwell / slide reach were exercised there, not with real arms.
+
+- **Environment (system 5):** props and the dressing collide only with the floor and the scanned wall planes (not furniture, stations or each other), and the work light hangs beside the first door whatever is there in the real room; bottles are opaque dark glass. Corpses that slide do not leave drag marks (only crawlers smear blood). The yard is rebuilt with every room build (150–500 ms on SwiftShader: a rescan hitches once). The scissor rectangle is the union of the openings in view, so two openings at opposite screen edges still rasterise the yard between them. Ambience levels, the yard send and the flicker strength were set by reading the numbers, not by ear or in the headset (section 5).
 
 _More items are added as each system lands._
 
