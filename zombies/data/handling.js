@@ -93,7 +93,7 @@ export const HANDLING_CLASSES = {
     handling: { mass: 3.4, lagPos: 1, lagRot: 1, twoHandBonus: 0.55, shoulderBonus: 0.55, stockLength: 0.32, twoHandAim: 1,
       grip: [0, -0.05, 0.03], support: [0, 0.02, -0.28], stock: [0, -0.005, 0.32], supportRadius: 0.1 },
     haptic: { fire: [1, 70], auto: [0.9, 50], support: 0.7, dry: [0.3, 10], step: [0.22, 14], seat: [0.6, 30], melee: [0, 0] },
-    reload: { type: 'shell', action: 'pump', chamber: true, autoCycle: true, cycleTime: 0.4, steps: { insert: 0.28, rack: 0.3 } },
+    reload: { type: 'shell', action: 'pump', chamber: true, autoCycle: true, cycleTime: 0.4, steps: { insert: 0.24, rack: 0.3 } },
   },
   smg: {
     recoil: { kick: 0.009, lift: 0.002, side: 0.0015, rise: 2.6, yaw: 1.2, roll: 1, transHz: 13, transZeta: 0.5, rotHz: 7, rotZeta: 0.5,

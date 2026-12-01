@@ -263,9 +263,9 @@ function plan(r, it) { // the next assisted step for the current state ('' = don
     if (r.empty > 0 && it.reserve >= 1) return 'round';
     return 'close';
   }
-  if (it.ammo < mag && it.reserve >= 1 && !r.slideBack) return 'round';
   if (r.slideBack) return 'release';
-  if (p.chamber && !it.chambered && it.ammo >= 1) return 'rack';
+  if (p.chamber && !it.chambered && it.ammo >= 1) return 'rack'; // chamber the first shell, then top the tube up
+  if (it.ammo < mag && it.reserve >= 1) return 'round';
   return '';
 }
 const START_EFFECT = { open: true, out: true, eject: true, rack: true };

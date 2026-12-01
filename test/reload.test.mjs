@@ -40,7 +40,7 @@ test('mag: empty lock-back, dry fire, assisted reload releases the slide; reserv
   RL.step(r, it, 1 / 90); assert.ok(r.slideLocked && r.parts.slideLocked, 'slide locked back on empty'); assert.ok(log.includes('slide_lock'));
   assert.ok(!RL.onTrigger(r, it)); assert.equal(log.at(-1), 'dry_fire');
   const tm = runAssisted(r, it);
-  assert.deepEqual(log.slice(log.indexOf('dry_fire') + 1), ['mag_out', 'mag_grab', 'mag_in', 'slide_release', 'reload_done']);
+  assert.deepEqual(log.slice(log.lastIndexOf('dry_fire') + 1), ['mag_out', 'mag_grab', 'mag_in', 'slide_release', 'reload_done']);
   assert.equal(it.ammo, 29); assert.ok(it.chambered); assert.equal(total(it), start - 31);
   const s = RL.reloadFor(WI.ar).steps; assert.ok(Math.abs(tm - (s.out + s.in + s.release)) < 0.05, `time ${tm}`);
 });
@@ -55,9 +55,9 @@ test('mag: tactical reload with a round chambered needs no rack (+1)', () => {
 
 test('mag MANUAL: drop, grab at belt, insert, slide release; chambered mag swap; one-handed belt dip; rack', () => {
   const { r, it, log } = mk('smg'); const start = total(it); fireAll(r, it);
-  assert.ok(RL.pressMagRelease(r, it)); assert.ok(!r.magIn && r.parts.magVisible === false);
+  assert.ok(RL.pressMagRelease(r, it)); RL.step(r, it, 0); assert.ok(!r.magIn && r.parts.magVisible === false);
   assert.ok(!RL.insertMag(r, it), 'no mag in hand yet');
-  assert.ok(RL.grabFreshMag(r, it)); assert.ok(r.parts.holding);
+  assert.ok(RL.grabFreshMag(r, it)); RL.step(r, it, 0); assert.ok(r.parts.holding);
   assert.ok(RL.insertMag(r, it)); assert.ok(!RL.canFire(r, it), 'slide still locked');
   assert.ok(RL.releaseSlide(r, it)); assert.ok(RL.canFire(r, it)); assert.equal(RL.loaded(it), 32);
   assert.deepEqual(log.slice(-4), ['mag_out', 'mag_grab', 'mag_in', 'slide_release']);
@@ -89,7 +89,7 @@ test('cell: out, in, charge, then ready; continuous drain', () => {
   assert.deepEqual(log.slice(-6), ['cell_out', 'cell_grab', 'cell_in', 'charge', 'charged', 'reload_done']);
   assert.ok(Math.abs(tm - (s.steps.out + s.steps.in + s.charge)) < 0.06, `${tm}`); assert.ok(RL.canFire(r, it));
   // manual: charging blocks fire
-  RL.pressMagRelease(r, it); RL.grabFreshMag(r, it); RL.insertMag(r, it); assert.ok(!RL.canFire(r, it)); assert.ok(r.parts.charge < 0.2);
+  RL.pressMagRelease(r, it); RL.grabFreshMag(r, it); RL.insertMag(r, it); RL.step(r, it, 1 / 90); assert.ok(!RL.canFire(r, it)); assert.ok(r.parts.charge < 0.2);
   for (let t = 0; t < 1; t += 1 / 90) RL.step(r, it, 1 / 90); assert.ok(RL.canFire(r, it)); assert.equal(r.parts.charge, 1);
   const f = mk('flame'); RL.consumeAmount(f.r, f.it, 22 * 0.5); assert.ok(Math.abs(f.it.ammo - 89) < 1e-9); RL.consumeAmount(f.r, f.it, 1000); assert.equal(f.it.ammo, 0);
   assert.ok(!RL.onTrigger(f.r, f.it)); runAssisted(f.r, f.it); assert.equal(f.it.ammo, 100);
@@ -123,9 +123,9 @@ test('pump shotgun: shells one at a time, pump to chamber, auto-cycle, trigger c
   const { r, it, log } = mk('pump'); const start = total(it);
   assert.equal(fireAll(r, it), 7); assert.ok(log.includes('pump_back') && log.includes('pump_forward'));
   log.length = 0; const tm = runAssisted(r, it);
-  assert.deepEqual(log.filter((n) => n !== 'mag_grab'), ['shell_in', 'shell_in', 'shell_in', 'shell_in', 'shell_in', 'shell_in', 'pump_back', 'pump_forward', 'reload_done']);
+  assert.deepEqual(log.filter((n) => n !== 'mag_grab'), ['shell_in', 'pump_back', 'pump_forward', 'shell_in', 'shell_in', 'shell_in', 'shell_in', 'shell_in', 'shell_in', 'reload_done']);
   assert.equal(RL.loaded(it), 7); assert.equal(total(it), start - 7);
-  const s = RL.reloadFor(WI.pump).steps; assert.ok(Math.abs(tm - (6 * s.insert + s.rack)) < 0.06, `${tm}`);
+  const s = RL.reloadFor(WI.pump).steps; assert.ok(Math.abs(tm - (7 * s.insert + s.rack)) < 0.06, `${tm}`);
   // two shots, start topping up, pull the trigger mid-reload: fires (round chambered), reload stops
   for (let i = 0; i < 2; i++) { RL.onTrigger(r, it); RL.consumeRound(r, it); for (let k = 0; k < 60; k++) RL.step(r, it, 1 / 60); }
   RL.startAssisted(r, it); for (let k = 0; k < 25; k++) RL.step(r, it, 1 / 60);
