@@ -130,9 +130,9 @@ Measured before the overhaul (headless, software renderer): 69–73 draw calls a
 
 Each numbered system is one commit (or a short run of commits) so it can be reverted on its own.
 
-- [~] **Phase 0** — audit, capability research, tech spikes, baseline metrics, this plan
-- [ ] **F. Foundation** — split `zombies/main.js` into modules behind a shared context with no behaviour change; move tuning into `zombies/data/`; settings store
-- [ ] **1. Graphics and rendering**
+- [x] **Phase 0** — audit, capability research, tech spikes, baseline metrics, this plan
+- [x] **F. Foundation** — split `zombies/main.js` into modules behind a shared context with no behaviour change; move tuning into `zombies/data/`; settings store
+- [!] **1. Graphics and rendering** — done and tested in headless Chromium and the IWER emulator; look and GPU cost need a headset (section 1)
 - [ ] **2. Zombies**
 - [ ] **3. Guns**
 - [ ] **4. Player body**
@@ -143,6 +143,50 @@ Each numbered system is one commit (or a short run of commits) so it can be reve
 Detailed per-system task lists are written in at the start of each system.
 
 ---
+
+## 1. Graphics and rendering
+
+### What was done
+
+| Area | Result | Where |
+| --- | --- | --- |
+| Tone map + grade | ACES + desaturate / contrast / split-tone inside every material (`CustomToneMapping`), no post pass. Installed before the first frame. Canvas UI, glow strips and the aim dot are `toneMapped: false` | `render/mood.js` `installGrade`, `setGrade` |
+| Environment | Procedural night interior painted into a 128×64 half-float equirect and PMREM-filtered at load (no download). Gated by `quality.env`; with `env 0` the hemisphere fill is raised instead. Only switched from the settings menu, never by a governor step | `render/mood.js` `makeNightEnvironmentEquirect`, `main.js` `applyEnvironment` |
+| Light rig | Fixed, created once: dim cool hemisphere, one soft moonlight directional (no shadow), the weapon flashlight (`mood.spot`, shadow-casting per tier) and one flash point light (`mood.point`). The old flash PointLight, rim light and bright key are gone | `main.js` top, `render/mood.js` |
+| Flashes | Every muzzle flash, explosion, nuke and power-up goes through `mood.addFlash` / `mood.flash`, scaled by Settings › Flash intensity. Flashes light virtual objects and lift the darkness on the real room | `main.js` `fireWeapon`, `explode`, `collectDrop` |
+| Blackout | Darkness drawn over passthrough (alpha = blackout × (1 − light)) on the scanned walls/floor/ceiling plus a full-view fallback; flashlight cone, flash points and window light pools cut into it, and the flashlight shadow is computed on the real room. `setPassthrough(true)` only in immersive-ar; the desktop preview and immersive-vr blend it over the grey backdrop instead | `render/mood.js`, `main.js` `roomLighting`, `enter`, `startDesktop` |
+| Light shafts | Moonlight shaft cards + matching floor pools at every opening (card count = `quality.shafts`, pools off when 0), dust motes light up inside the shafts and the flashlight cone | `main.js` `roomLighting`, `fx/particles.js` `DustMotes` |
+| Flashlight | On the gun in the main hand (right when connected; the other hand when the main hand holds a blade and the other a gun), from the muzzle along the barrel. Toggle: thumbstick flick down on that hand; `L` on desktop; Settings › Flashlight | `main.js` `lightHand`, `updateLighting` |
+| Shadows | Zombies, planks, frames, crate, bench, guns and the glove cast into the flashlight shadow map when `quality.shadows` is on (1024 map, every 2nd frame on medium; off on low). The blob shadow under each zombie stays as grounding | `main.js` `applyCasters`, `gfx.js` |
+| Materials | PBR everywhere in the room and hands: timber planks (plank-band UVs), frame wood (grain UVs), glass shards, crate wood, painted-metal bench and station backing plates (one merged mesh), triplanar gunmetal / brushed steel / polymer / wood with baked edge wear on held guns, triplanar PBR wall display guns, leather glove, PBR projectiles. Still Lambert: the old zombie horde (replaced by system 2) | `render/materials.js`, `render/textures.js`, `gfx.js` `pbrFor`, `bakeModel` |
+| Blending | No `THREE.AdditiveBlending` left: the singularity ring uses `additiveOverPassthrough`, the old flash quads, blast spheres and glow pools are gone. Yard portal writes alpha 1 and is graded | `gfx.js` `portalMaterial`, `main.js` |
+| Effects | Old Particles/Decals/Debris/GlowSegs replaced by `fx/` (`createFx`). Hits route by surface: walls/floor/ceiling → plaster, boards and frames → wood (cheap plane test per opening; boards and glass let the round through, a frame stops it), station plates → metal, hanging window glass → glass, zombies → flesh + a blood spray on any wall within 2.5 m behind. Explosions with scorch, muzzle flash/smoke with barrel heat, ejected casings, dropped magazines, splinters, plank debris, bleeding, blood pools | `main.js` `fireWeapon`, `rayBoards`, `stationAt`, `fleshHit`, `explode`, `hitPlank` |
+| Audio | `core/audio.js` engine at `ctx.audio`, old `Sfx` swapped for `createCompatSfx(engine)`. Gunshots are layered recorded samples (`audio.gunshot` with Overclock tier); flame / cryo / lance are loops; impacts, casing bounces (per floor type), barricade hits, reload foley, zombie vocals, UI and melee swing/hit are named events. Indoor reverb sized from the room; quality caps voices / HRTF / reverb; Settings › Volume | `main.js` `fxSound` and call sites |
+| Settings | In-headset SETTINGS page from the main and pause menus (Quality, Blackout Off/Dim/Dark, Flashlight, Flash intensity Low/Med/High, Aim dot, Performance HUD, Volume, Difficulty) and the same choices as `<select>`s on the page. Menu button positions the tests click are unchanged | `main.js` menu, `index.html` |
+| Perf HUD | Head-locked panel (depthTest off), redrawn at most 4×/s: tier, mean / p95 frame ms against the budget, draw calls, triangles, zombies alive, live particles, audio voices | `main.js` `updatePerfHud` |
+
+### Where each tuning value lives
+
+- `zombies/data/tuning.js` `MOOD`: blackout presets, grade, exposure (1.15), flashlight intensity (11 cd) / angle / penumbra / darkness reach / fx gain, environment intensity, hemisphere and key colours and intensities, shaft intensity / pool / colour / angle / length, dust-in-shaft gain, fx ambient light, flash presets, volume steps, muzzle / energy / explosion / nuke / power-up flash strength, life and radius.
+- `zombies/data/tuning.js` `FX_GAME`: wall-spray reach and chance, impact power scale, barrel heat, explosion size, board plane depth, station plate size and tint, glass band. `AUDIO_GAME`: casing sound threshold, impact gain, zombie vocal interval, indoor reverb.
+- `zombies/data/quality.js`: everything per tier (shadows, map size and refresh, env, shafts, darkness room, particles, decals, casings, voices, HRTF, reverb).
+- Still inside module files (open item for the performance pass): effect looks in `fx/*.js` (`PARTICLE_TUNING`, `DECAL_TUNING`, `DEBRIS_TUNING`, `SEG_TUNING`, `IMPACT_TUNING`), the audio mix in `core/audio.js` (`AUDIO_MIX`, `GUN_LAYERS`), texture recipes in `render/textures.js` (`RECIPES`) and material looks in `render/materials.js` (`LOOK`), darkness-shader constants in `render/mood.js` (`uDarkTint`, `uLightTint`, `uShadowK`, `uSquash`), portal gain in `gfx.js`.
+
+### Impossible or replaced on this platform
+
+- No post-processing pass (bloom, SSAO, motion blur): tone map and grade run inside the materials; glow sprites stand in for bloom.
+- Passthrough cannot be re-lit or tinted brighter, only dimmed: "lighting the real room" means cutting holes in the darkness. With Blackout Off the flashlight and flashes only add a faint tint.
+- No light estimation in the Quest Browser, so the virtual lighting cannot follow the real room's lamps.
+- Light shafts, pools and room shadows assume the scan matches the room; floor and ceiling are bounding rectangles invented from the walls.
+- Changing shadows or the environment recompiles every lit material: done in the settings menu; a governor step-down mid-wave that turns shadows off causes one compile hitch.
+
+### Needs a headset
+
+- How the darkness, flashlight tint, shadow strength, shafts and muzzle flashes look over real passthrough, and whether Dim (0.45) is the right default.
+- GPU cost of two darkness layers, room shadow lookups, opening pools, triplanar gun shaders and the PMREM environment at Quest eye-buffer resolution.
+- Whether the flashlight follows the barrel well with real controller tracking, and whether the stick-flick-down toggle collides with anything.
+- Audio balance by ear (nobody has listened to the mix), HRTF switching clicks, bake time on the XR2.
+- Point-size limits for particles in the Quest Browser.
 
 ## 8. Assets the owner needs to source
 
@@ -166,8 +210,28 @@ The exact slot names and a manifest are documented in `zombies/assets/README.md`
 - SSAO, a real bloom pass, lightmaps and multiview are not available on this platform (see section 0.3).
 - Light estimation from the real room is not available in the Quest Browser.
 
+- **Graphics (system 1):** passthrough look, GPU cost of the darkness/shadow/shaft stack and of the triplanar gun materials, flashlight feel, audio mix by ear — details in section 1, "Needs a headset".
+- Effect, audio-mix, texture and material tunables still live in their module files, not `zombies/data/` (section 1).
+- The old rigid zombie horde is still Lambert with a blob shadow; it is replaced in system 2.
+- Bullets pass through boards and hanging glass (impact effects only); real penetration arrives with the gun system.
+- Wall holes for bullets that pass a board are drawn only where the round meets a solid surface; there is no exit hole on the far side of a board.
+- A governor step-down from medium to low mid-wave switches the flashlight shadow off, which recompiles lit materials once (a visible hitch at the moment the game is already struggling).
+- Textures are generated on the main thread at page load (about 0.5–0.7 s at medium in headless Chromium); the first crate roll of a weapon builds its display model on demand.
+
 _More items are added as each system lands._
 
 ## 10. Frame-time and budget log
 
-_Baseline and per-system measurements are appended here._
+All numbers are headless Chromium with the SwiftShader software renderer (CPU), so frame times are only useful as ratios. Draw calls and triangles are what `renderer.info` reports for one frame (both eyes in XR).
+
+| When | Scene | Draw calls | Triangles | Notes |
+| --- | --- | --- | --- | --- |
+| Baseline (pre-overhaul) | desktop, bot play | 69–73 | ~41k | |
+| Baseline (pre-overhaul) | emulated Quest 3, immersive-ar, wave | 142–146 | ~81k | |
+| After system 1 | desktop, menu view of an opening, flashlight off | 68 | 38k | no shadow pass while the light is off |
+| After system 1 | desktop, flashlight on a boarded window | 80 | 71k | shadow pass re-draws the casters |
+| After system 1 | desktop heavy combat, 20 zombies, LMG on full auto, **high** | 82–99 (mean 89) | 71–81k | 779 solid + 26 glow particles, 72 debris, 23 peak voices |
+| After system 1 | same, **low** (no shadows, 0.5× particles) | 68–79 (mean 74) | 38–41k | 420 solid particles, 21 peak voices |
+| After system 1 | emulated Quest 3, immersive-ar, wave (governor stepped medium → low) | 136 | 78k | mean 77.6 ms / p95 89 ms under SwiftShader at 480×270 |
+
+fx adds at most 11 draw calls (5 pools + up to 6 debris shapes); the darkness adds 2 (room planes + fallback) plus 1 for shaft cards; the station backing plates are one merged mesh. 21–32 shader programs after a wave. Software-renderer frame time at 480×270: ~84 ms in a light round, ~170 ms with 20 zombies and the LMG on high, ~120 ms on low; real Quest numbers need the in-headset Performance HUD.
