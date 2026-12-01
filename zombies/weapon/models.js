@@ -1309,8 +1309,7 @@ function staticMaterial(key) {
   if (!shared.U) shared.U = makeUniforms();
   m = litMaterial(key, samples, shared.U, false); shared.static.set(k, m); return m;
 }
-// rack / crate guns are small on screen: one triplanar sample whatever the quality (a third of the held guns' fetches)
-function displayMaterial() { let m = shared.display.get('1'); if (!m) { m = litMaterial('poly', 1, null, true); shared.display.set('1', m); } return m; }
+function displayMaterial() { const k = String(samples); let m = shared.display.get(k); if (!m) { m = litMaterial('poly', samples, null, true); shared.display.set(k, m); } return m; }
 
 // ===================================================================================================== public API
 function resolveMotion(id, name) {
