@@ -314,7 +314,8 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 function spawnZombie(typeName, op, hpMul, variant) { return zs.spawn(typeName, op, hpMul, variant); }
 function updateZombies(dt) { zs.update(dt); }
 function hitPlank(op, p, amount) {
-  p.hp -= amount; env.boardHit(op, p, amount); // board wear, the work light near the opening swings p.mesh.rotation.z += (Math.random() - 0.5) * 0.3; p.jolt = 0.025; p.mesh.position.z = p.mesh.userData.home.z - 0.025;
+  p.hp -= amount; p.mesh.rotation.z += (Math.random() - 0.5) * 0.3; p.jolt = 0.025; p.mesh.position.z = p.mesh.userData.home.z - 0.025;
+  env.boardHit(op, p, amount); // board wear; the work light near the opening swings
   _a.copy(p.mesh.position).applyMatrix4(op.group.matrix);
   if (p.hp <= 0) {
     p.mesh.visible = false; audio.play('barricade.break', _a.x, _a.y, _a.z);

@@ -381,12 +381,12 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   const BURN_OPTS = { silent: true };
   // crawlers smear blood along the real floor under their hips as they drag themselves in (fx decal 'smear', data TRAIL)
   function bloodTrail(z) {
-    if (z.depth > TRAIL.maxDepth || z.fog > TRAIL.maxFog || z.climbing) { z.trailOk = false; return; }
-    const wp = z.pose.wp, x = wp[0], y = z.floorY || 0, zz = wp[2];
+    if (z.depth > TRAIL.maxDepth || z.fog > TRAIL.maxFog || z.climbing || z.floorY > 0.01) { z.trailOk = false; return; } // not over a window sill
+    const wp = z.pose.wp, x = wp[0], zz = wp[2];
     if (!z.trailOk) { z.trailOk = true; z.trX = x; z.trZ = zz; return; }
     const dx = x - z.trX, dz = zz - z.trZ, d2 = dx * dx + dz * dz; if (d2 < TRAIL.step * TRAIL.step) return;
     const d = Math.sqrt(d2), ux = dx / d, uz = dz / d, j = (Math.random() - 0.5) * 2 * TRAIL.lateral;
-    ctx.fx.decals.add('smear', (x + z.trX) * 0.5 - uz * j, y, (zz + z.trZ) * 0.5 + ux * j, 0, 1, 0, rnd(TRAIL.size[0], TRAIL.size[1]) * z.scale, -ux, 0, -uz, rnd(TRAIL.alpha[0], TRAIL.alpha[1]));
+    ctx.fx.decals.add('smear', (x + z.trX) * 0.5 - uz * j, 0, (zz + z.trZ) * 0.5 + ux * j, 0, 1, 0, rnd(TRAIL.size[0], TRAIL.size[1]) * z.scale, -ux, 0, -uz, rnd(TRAIL.alpha[0], TRAIL.alpha[1]));
     z.trX = x; z.trZ = zz;
   }
 
