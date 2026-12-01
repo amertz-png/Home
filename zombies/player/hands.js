@@ -38,6 +38,9 @@
 //               every plane whose rectangle it is over (points more than PUSH.depth behind a plane are on its far side and
 //               ignored). Pushing is immediate (never a frame behind a wall); releasing eases back at PUSH.relax using
 //               the dt of the last update(). Offset the gun (and its attached hands) by out.
+//   hands.holdPose(side, poseName, src, outPos, outQuat) -> bool   world pose of an anchor held in that pose with the hand left
+//                                    exactly at its controller (src as in update): place a blade or a carried magazine there
+//   hands.gripPose(side, src, outPos, outQuat) -> bool   controller grip-space pose (the palm) from a ray / grip source
 //   hands.getWrist(side, outPos, outQuat)   world wrist pose (hand space: fingers -Z, back of hand +Y; the left hand's
 //                                           pinky side is -X, the right hand's +X)
 //   hands.group                      root Object3D; hands.meshes = { hands, arms }
@@ -723,6 +726,18 @@ export function createHands(scene, { materials = sharedMaterials, quality = null
       solvePush(points, count, planes, out);
       return out;
     },
+
+    // Where an object held in pose `name` by this hand must be so the hand stays exactly at its controller (the inverse
+    // of the pose's fit applied to the free-hand wrist): blades, carried magazines. src as in update(). false = no pose.
+    holdPose(side, name, src, outPos, outQuat) {
+      const i = sideIndex(side), P = POSE[POSE_INDEX[name]]; if (!P || !controllerPose(src, i, _v1, _q1)) return false;
+      _q1.multiply(CTRL_ROT); const cf = CTRL_FIT[i === 1 ? 0 : 1], f = (P.fit || CTRL_FIT)[i === 1 ? 0 : 1];
+      _q2.copy(_q1).multiply(cf.quat); _v2.copy(cf.pos).applyQuaternion(_q1).add(_v1);          // free wrist
+      outQuat.copy(f.quat).invert(); outQuat.premultiply(_q2);                                   // anchor = wrist * fit^-1
+      outPos.copy(f.pos).applyQuaternion(outQuat).negate().add(_v2); return true;
+    },
+    // Controller grip-space pose (the palm) from src (ray poses are converted with HANDS in data/tuning.js).
+    gripPose(side, src, outPos, outQuat) { return controllerPose(src, sideIndex(side), outPos, outQuat || _q2); },
 
     getWrist(side, outPos, outQuat) { const s = sides[sideIndex(side)]; if (outPos) outPos.copy(s.rootPos); if (outQuat) outQuat.copy(s.rootQuat); return s.live; },
 

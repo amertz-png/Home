@@ -153,3 +153,27 @@ export const PUSH = {
   relax: 9,                      // the correction eases back at this rate (1/s) when it is no longer needed; pushing is immediate
   iterations: 4,                 // projection passes over the planes (corners need 2)
 };
+
+// How the hands hold and work the weapons (read by weapon/rig.js). Poses are names from POSES above.
+// support: the support-hand pose per weapon id on its gripSupport anchor (default foreEnd).
+export const GUN_HOLD = {
+  main: 'pistol',                // gun hand on gripMain (trigger finger follows the analog trigger)
+  blade: 'blade',                // blade hand: the blade sits in the hand at the controller grip
+  support: { pistol: 'pistolSupport', revolver: 'pistolSupport', pump: 'pump', lmg: 'vertGrip', flame: 'vertGrip', cryo: 'vertGrip', gl: 'vertGrip', orb: 'vertGrip' },
+  supportDefault: 'foreEnd',
+  mag: 'magPinch',               // off hand carrying a fresh magazine / cell / shell / speedloader
+  rack: 'slidePinch',            // off hand racking a slide or charging handle
+  free: 'fist',                  // an empty hand closes with the analog grip (weight = grip value)
+};
+// Reach distances for the off hand (metres from the palm / grip point of the controller) and reload gestures.
+export const REACH = {
+  grab: 0.12,                    // two-hand grab: palm within this of the gun's gripSupport anchor when GRIP is squeezed
+  magwell: 0.075,                // a carried magazine / round within this of the magwell anchor goes in
+  slide: 0.075,                  // palm within this of slideGrab / boltGrab when GRIP is squeezed starts a rack
+  rackTravel: 0.032,             // pull the slide this far back (along the gun) to lock it back / strip a round
+  pumpTravel: 0.055,             // support hand slides the pump this far back to work it (and returns past pumpReturn)
+  pumpReturn: 0.02,
+  dipEvery: 0.35,                // one-handed fallback: seconds between rounds while the magwell is dipped in a belt pouch
+  ejectUp: 0.65,                 // revolver / break action: muzzle pointing up this much (dir.y) dumps the empties
+  flickRate: 7,                  // rad/s of gun rotation that flicks a cylinder / break action shut
+};

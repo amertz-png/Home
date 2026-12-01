@@ -8,6 +8,7 @@
 //
 // API
 //   paramsFor(idOrWeapon) -> resolved params (cached; angles in radians). rebuildParams() after editing the data.
+//   setGeometry(params, support, stock) aligns the fore-end / butt points with a built model's anchors (gun-local).
 //   createHandling() -> state      one per hand. Fields the caller reads after step():
 //     state.pos[3], state.quat[4]               gun world transform (recoil and lag included)
 //     state.localPos[3], state.localQuat[4]     the same relative to the main controller ray pose (for a gun mesh
@@ -90,6 +91,17 @@ export function paramsFor(w) {
   return p;
 }
 rebuildParams();
+// Align the solver with a built model: support (fore-end anchor) and stock (butt) as gun-local [x, y, z] from the model's
+// anchors (null keeps the data value). The integrator calls this once per weapon after building its model so the hand
+// that grabs the model's fore-end is exactly the point the two-hand aim steers toward. Returns p.
+export function setGeometry(p, support, stock) {
+  const h = p.handling;
+  if (support) { h.support[0] = support[0]; h.support[1] = support[1]; h.support[2] = support[2]; }
+  if (stock && h.stockLength > 0) { h.stock[0] = stock[0]; h.stock[1] = stock[1]; h.stock[2] = stock[2]; }
+  const sd = p.supportDir; sd[0] = h.support[0] - h.grip[0]; sd[1] = h.support[1] - h.grip[1]; sd[2] = h.support[2] - h.grip[2];
+  const l = Math.hypot(sd[0], sd[1], sd[2]); if (l > 1e-6) { sd[0] /= l; sd[1] /= l; sd[2] /= l; } else { sd[0] = 0; sd[1] = 0; sd[2] = -1; }
+  return p;
+}
 
 // ------------------------------------------------------------------------------------------------- maths
 // Exact one-step transition of x'' = -w^2 x - 2 zeta w x' over dt (unconditionally stable for any dt):

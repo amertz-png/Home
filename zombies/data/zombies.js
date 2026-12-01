@@ -68,7 +68,8 @@ export const ZOMBIE_AI = {
   dyingTime: 2.6,                 // s a killed zombie keeps its slot (state 'dying') before the corpse goes on alone
   fogStart: 1, fogMax: 0.88,      // yard fog: from this depth outside, up to this amount at the far end of the lane
   hitPowerDiv: 100,               // weapon power = damage of the whole shot / this (pistol 0.3, rifle ~1, shotgun ~2)
-  meleePowerDiv: 150,             // melee power = blade damage x swing factor / this
+  meleePowerDiv: 150,             // (legacy) melee power = blade damage x swing factor / this
+  meleeSpeedPower: 2.5,           // melee power = blade speed (m/s) / this, x1.4 for energy blades: a 4 m/s slash ~1.6 severs limbs
   blastPowerDiv: 150,             // explosion power = damage at the body / this
   reactRepeat: 0.25,              // further hits in the same frame react at this fraction (shotgun pellets)
   bloodGain: 0.45,                // body blood shown = rolled look + damage blood (damage.js, 0..1) x this

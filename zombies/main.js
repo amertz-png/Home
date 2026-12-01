@@ -4,7 +4,11 @@ import * as THREE from 'three';
 import { makeRenderer, fitToWindow, xrSupport, startXR, Controllers, UIPanel, makePanel, roundRect, clamp } from '../lib/xrkit.js?v=3';
 import { WEAPONS, WI, WALL_ORDER, CRATE_PRICE, BENCH_PRICES, BENCH_MULT, AMMO_PRICE_FRAC, PERKS, POWERUPS, DROPS, POINTS, DIFFICULTY, FIRE, ZOMBIE_AI, MOOD, FX_GAME, AUDIO_GAME, roundSpec, pickType } from './data.js?v=3';
 import { parseRoom, fallbackRoom, virtualOpenings, layoutSlots, wallPanels } from './room.js?v=3';
-import { TEX, FOG, portalMaterial, buildGun, bakeModel, merge, setGunQuality } from './gfx.js?v=3';
+import { TEX, FOG, portalMaterial, merge } from './gfx.js?v=3';
+import { buildGun, setGunQuality } from './weapon/models.js?v=3';
+import { createWeaponRig } from './weapon/rig.js?v=3';
+import { createBallistics } from './weapon/fire.js?v=3';
+import { magOf, reserveMax, fill, canFire, onTrigger, consumeRound, consumeAmount, startAssisted, loaded, busy as reloadBusy } from './weapon/reload.js?v=3';
 import { createZombies } from './zombie/ai.js?v=3';
 import { ctx } from './core/ctx.js?v=3';
 import { settings } from './core/settings.js?v=3';
@@ -79,6 +83,8 @@ const PREVIEW_BG = new THREE.Color(0x6b6862);
 const zs = createZombies({ scene, maxZombies: MAXZ, fogColor: new THREE.Color().copy(FOG).multiplyScalar(1.6) });
 const fx = createFx(scene, ctx.quality, { onSound: fxSound }); ctx.fx = fx; fx.setFloor(0);
 const imp = fx.impacts, glow = fx.glow, smoke = fx.solid;
+// guns, hands and arms (weapon/rig.js: models, handling, reloads, player/hands.js) and hitscan ballistics (weapon/fire.js)
+const rig = createWeaponRig(scene), ballistics = createBallistics();
 applyEnvironment(); applyMoodQuality();
 ctx.on('qualityChanged', () => { fx.setQuality(ctx.quality); audio.setQuality(ctx.quality); applyMoodQuality(); setGunQuality(ctx.quality); });
 ctx.on('settingsChanged', (key) => {
@@ -138,17 +144,22 @@ function fxSound(kind, x, y, z, p) {
 const basis = (obj, right, n, x, y, z) => { obj.matrixAutoUpdate = false; obj.matrix.makeBasis(right, UP, n).setPosition(x, y, z); obj.matrixWorldNeedsUpdate = true; };
 
 function buildRoom(walls, openings, info) {
-  disposeTree(room); room.clear(); R.walls = []; R.openings = []; R.stations = []; R.info = info; R.ceil = 0; fx.clear();
+  disposeTree(room); room.clear(); R.walls = []; R.openings = []; R.stations = []; R.info = info; R.ceil = 0; fx.clear(); R.pushPlanes = [];
   walls.forEach((w, wi) => {
     const n = V().set(w.nx, 0, w.nz), right = V().set(w.nz, 0, -w.nx), c = V().set(w.cx, 0, w.cz), { panels, H } = wallPanels(w, openings, wi);
     const wg = new THREE.Group(); basis(wg, right, n, c.x, 0, c.z); room.add(wg);
-    for (const p of panels) { if (p.x1 - p.x0 < 0.002 || p.y1 - p.y0 < 0.002) continue; const m = new THREE.Mesh(new THREE.PlaneGeometry(p.x1 - p.x0, p.y1 - p.y0), occluderMat); m.position.set((p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2, 0); m.renderOrder = -10; m.frustumCulled = false; wg.add(m); }
+    for (const p of panels) {
+      if (p.x1 - p.x0 < 0.002 || p.y1 - p.y0 < 0.002) continue; const m = new THREE.Mesh(new THREE.PlaneGeometry(p.x1 - p.x0, p.y1 - p.y0), occluderMat); m.position.set((p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2, 0); m.renderOrder = -10; m.frustumCulled = false; wg.add(m);
+      // the same solid panels keep held guns and hands out of the wall (openings stay open: the boards get their own planes)
+      R.pushPlanes.push({ centre: V().copy(c).addScaledVector(right, (p.x0 + p.x1) / 2).setY((p.y0 + p.y1) / 2), normal: n, halfW: (p.x1 - p.x0) / 2, halfH: (p.y1 - p.y0) / 2, axis: right });
+    }
     R.walls.push({ c, n, right, w: w.w, h: H, open: [] }); R.ceil = Math.max(R.ceil, H);
   });
   if (!R.walls.length) R.ceil = 2.7;
   { // depth-only floor: corpses sinking away and anything below the real floor stay hidden (like the wall occluders)
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const w of walls) { x0 = Math.min(x0, w.cx); x1 = Math.max(x1, w.cx); z0 = Math.min(z0, w.cz); z1 = Math.max(z1, w.cz); }
     const fl = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), occluderMat); fl.position.set(walls.length ? (x0 + x1) / 2 : 0, -0.002, walls.length ? (z0 + z1) / 2 : 0); fl.renderOrder = -10; fl.frustumCulled = false; room.add(fl);
+    R.pushPlanes.push({ centre: V().set(fl.position.x, 0, fl.position.z), normal: UP, halfW: 20, halfH: 20, axis: V().set(1, 0, 0) });
   }
   for (const o of openings) {
     const wall = R.walls[o.wall], pos = V().copy(wall.c).addScaledVector(wall.right, o.u), g = new THREE.Group(); basis(g, wall.right, wall.n, pos.x, 0, pos.z); room.add(g);
@@ -232,8 +243,8 @@ function wallHit(o, d, maxT = 60) {
 }
 
 // ---- wall stations: weapon buys, Mystery Crate, Overclock bench, perk dispensers
-const displayCache = new Map();
-const displayGun = (wi) => { if (!displayCache.has(wi)) { const m = bakeModel(buildGun(WEAPONS[wi])); shared.add(m.geometry); shared.add(m.material); displayCache.set(wi, m); } return displayCache.get(wi); };
+// wall racks and the crate roll show weapon/models.js display guns: one draw call each, geometry + material shared
+const displayGun = (wi) => { const g = rig.displayGun(wi); for (const r of g.userData.shared) shared.add(r); return g; };
 function buildStations(slots) {
   const order = WALL_ORDER.slice(0, slots.length), plates = [];
   order.forEach((key, i) => {
@@ -261,7 +272,7 @@ function stationOffer(st, h) { // -> {label, price, ok, why}
   }
   if (st.kind === 'crate') return st.busy > 0 ? { label: 'Rolling…', price: -1 } : { label: 'Mystery Crate — random weapon', price: CRATE_PRICE };
   if (st.kind === 'bench') {
-    const it = h && G.inv[h.slot]; if (!it) return { label: 'Overclock the weapon in your hand', price: BENCH_PRICES[0] };
+    const it = h && h.slot >= 0 && G.inv[h.slot]; if (!it) return { label: h ? 'Hold a weapon to overclock it' : 'Overclock the weapon in your hand', price: h ? -1 : BENCH_PRICES[0] };
     if (it.tier >= 2) return { label: `${WEAPONS[it.wi].name} is maxed`, price: -1 };
     return { label: `Overclock ${WEAPONS[it.wi].name} → tier ${it.tier + 1}`, price: BENCH_PRICES[it.tier] };
   }
@@ -363,7 +374,7 @@ function collectDrop(d) {
   if (d.life <= 0) return; // already taken this frame (head and hand can both be in reach)
   d.life = 0; d.p.mesh.visible = false; const P = POWERUPS[d.kind];
   say(P.name, '', 2.2, '#' + P.color.toString(16).padStart(6, '0')); audio.play('ui.perk');
-  if (d.kind === 'ammo') G.inv.forEach((it) => { it.ammo = magOf(it); it.reserve = reserveMax(it); });
+  if (d.kind === 'ammo') G.inv.forEach((it) => { if (WEAPONS[it.wi].kind !== 'melee') fill(it); });
   if (d.kind === 'insta') G.insta = time.game + P.time;
   if (d.kind === 'double') G.double = time.game + P.time;
   if (d.kind === 'boards') { repairAll(); award(P.points); }
@@ -407,21 +418,25 @@ function hurtPlayer(amount, from) {
 // =====================================================================================
 // Weapons
 // =====================================================================================
-const magOf = (it) => Math.round(WEAPONS[it.wi].mag * (it.tier ? 1.5 : 1));
-const reserveMax = (it) => (WEAPONS[it.wi].reserve === Infinity ? Infinity : magOf(it) * WEAPONS[it.wi].reserve);
+// magOf / reserveMax (weapon/reload.js) keep their meaning; inventory items are { wi, tier, ammo, reserve, chambered }
 const dmgOf = (it) => WEAPONS[it.wi].dmg * BENCH_MULT[it.tier];
+// Full magazine + chambered round + full reserve, with any reload in progress on that item cleanly undone first.
+function refill(it) {
+  const held = hands.filter((x) => x.slot >= 0 && G.inv[x.slot] === it); held.forEach((x) => rig.release(x));
+  if (WEAPONS[it.wi].kind !== 'melee') fill(it); held.forEach((x) => rig.equip(x, true));
+}
 function giveWeapon(wi, h) { // returns the inventory item; swaps out a gun if the bag is full
   const w = WEAPONS[wi]; let it = G.inv.find((q) => q.wi === wi); const fresh = !it;
   if (!it) {
-    it = { wi, tier: 0, ammo: 0, reserve: 0 };
+    it = { wi, tier: 0, ammo: 0, reserve: 0, chambered: false };
     if (w.kind === 'melee') { const old = G.inv.findIndex((q) => WEAPONS[q.wi].kind === 'melee'); if (old >= 0) G.inv[old] = it; else G.inv.push(it); }
     else {
       const guns = G.inv.filter((q) => WEAPONS[q.wi].kind !== 'melee'), cap = G.perks.pockets ? 4 : 3;
-      if (guns.length >= cap) { const held = h && G.inv[h.slot], drop = held && WEAPONS[held.wi].kind !== 'melee' ? held : guns.find((q) => !hands.some((x) => G.inv[x.slot] === q)) || guns[guns.length - 1]; G.inv[G.inv.indexOf(drop)] = it; }
+      if (guns.length >= cap) { const held = h && h.slot >= 0 && G.inv[h.slot], drop = held && WEAPONS[held.wi].kind !== 'melee' ? held : guns.find((q) => !hands.some((x) => G.inv[x.slot] === q)) || guns[guns.length - 1]; G.inv[G.inv.indexOf(drop)] = it; }
       else G.inv.push(it);
     }
   }
-  it.ammo = magOf(it); it.reserve = reserveMax(it);
+  refill(it);
   // Two hands never share one item. A new weapon goes to the buying hand; if the other hand was holding that slot
   // (a new blade replacing the one it held) it takes over what the buying hand had. A refill leaves both hands alone.
   const slot = G.inv.indexOf(it), prev = h ? h.slot : -1, other = h ? hands.find((x) => x !== h && x.slot === slot) : null;
@@ -437,43 +452,58 @@ function giveWeapon(wi, h) { // returns the inventory item; swaps out a gun if t
 function makeHand(aim, ctrl) {
   const root = new THREE.Group(); aim.add(root);
   const hud = uiPanel(makePanel(0.13, 0.075, 2400)); hud.mesh.position.set(0, 0.105, 0.04); hud.mesh.rotation.x = -0.6; root.add(hud.mesh);
-  const glove = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8).scale(0.03, 0.042, 0.036), materials.glove()); glove.position.set(0, -0.05, 0.004); glove.castShadow = true; root.add(glove);
   const dot = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a2a, depthTest: false, transparent: true, opacity: 0.9, toneMapped: false })); dot.renderOrder = 30; dot.visible = false; scene.add(dot);
   const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, 1, 6).rotateX(Math.PI / 2).translate(0, 0, -0.5), new THREE.MeshBasicMaterial({ color: 0xbfe8ff, toneMapped: false })); laser.visible = false; aim.add(laser);
-  return { aim, ctrl, root, hud, dot, laser, models: new Map(), gun: null, slot: -1, cool: 0, spin: 0, ramp: 0, rz: 0, rv: 0, rp: 0, rpv: 0, slideT: 0, pumpT: 0, drumA: 0, reloadT: 0, reloadLen: 1, magDropped: false, hudKey: '', tip: V(), tipPrev: V(), tipOk: false, repairT: 0, coneSnd: 0, target: null, heat: 0, loopH: null, loopW: -1, swingT: 0,
-    trig: false, trigDown: false, squeeze: false, squeezeDown: false, reloadDown: false, cycle: 0, stick: false, stickDown: false, flickDown: false };
+  const h = { aim, ctrl, root, hud, dot, laser, models: new Map(), gun: null, slot: -1, lastSlot: 0, cool: 0, spin: 0, ramp: 0, hudKey: '', tip: V(), tipPrev: V(), tipOk: false, repairT: 0, coneSnd: 0, target: null, loopH: null, loopW: -1, swingT: 0,
+    trig: false, trigDown: false, squeeze: false, squeezeDown: false, reloadDown: false, cycle: 0, holster: false, stick: false, stickDown: false, flickDown: false };
+  rig.initHand(h); // handling, reload machine, part state, grabs (weapon/rig.js)
+  return h;
 }
-function equip(h, slot) {
-  h.slot = slot; const it = G.inv[slot]; if (!it) return;
-  const key = it.wi + ':' + it.tier; let m = h.models.get(key);
-  if (!m) { m = buildGun(WEAPONS[it.wi], it.tier); h.models.set(key, m); h.root.add(m); }
-  h.models.forEach((g) => { g.visible = g === m; }); h.gun = m;
-  h.spin = 0; h.ramp = 0; h.tipOk = false; h.reloadT = 0; h.hudKey = ''; stopLoop(h);
+// slot -1 = hands free (thumbstick flick up): a free hand can take the other gun's fore-end, work its reload, buy and repair
+function equip(h, slot, force = false) {
+  const changed = force || h.slot !== slot; if (changed) rig.release(h);
+  h.slot = slot < G.inv.length ? slot : -1; if (h.slot >= 0) h.lastSlot = h.slot;
+  rig.equip(h, changed);
+  h.spin = 0; h.ramp = 0; h.tipOk = false; h.hudKey = ''; stopLoop(h);
 }
 function stopLoop(h) { if (h.loopH) { h.loopH.stop(); h.loopH = null; h.loopW = -1; } }
 function cycleWeapon(h, dir) {
-  const n = G.inv.length, other = hands.find((x) => x !== h);
-  for (let k = 1; k < n; k++) { const s = (h.slot + dir * k + n * 4) % n; if (!other || other.slot !== s) { equip(h, s); audio.foley('holster'); return; } }
-  if (other) { const s = h.slot; equip(h, other.slot); equip(other, s); audio.foley('holster'); }
+  const n = G.inv.length, other = hands.find((x) => x !== h), from = h.slot < 0 ? h.lastSlot : h.slot;
+  for (let k = h.slot < 0 ? 0 : 1; k < n; k++) { const s = (from + dir * k + n * 4) % n; if (!other || other.slot !== s) { equip(h, s); audio.foley('holster'); return; } }
+  if (other && other.slot >= 0) { const s = h.slot; equip(h, other.slot); equip(other, s); audio.foley('holster'); }
+}
+function holster(h) { // free the hand, or take the last weapon back out
+  if (h.slot >= 0) { equip(h, -1); audio.foley('holster'); return; }
+  const other = hands.find((x) => x !== h), want = h.lastSlot < G.inv.length && (!other || other.slot !== h.lastSlot) ? h.lastSlot : G.inv.findIndex((q, i) => !other || other.slot !== i);
+  if (want >= 0) { equip(h, want); audio.foley('holster'); }
 }
 function rumble(h, s, ms) { if (h.ctrl) controllers.pulse(h.ctrl, s, ms); }
 function drawHud(h) {
-  const it = G.inv[h.slot]; if (!it) return; const w = WEAPONS[it.wi];
-  const ammo = w.kind === 'melee' ? '' : h.reloadT > 0 ? 'RELOAD' : `${Math.ceil(it.ammo)}`, res = w.kind === 'melee' ? '' : it.reserve === Infinity ? '∞' : String(Math.ceil(it.reserve));
+  const it = h.slot >= 0 ? G.inv[h.slot] : null, w = it ? WEAPONS[it.wi] : null, gun = !!(w && w.kind !== 'melee');
+  const busyR = gun && h.rl.p && (h.rl.assist || reloadBusy(h.rl)), step = gun ? rig.hint(h) : -1;
+  const mag = gun ? (w.kind === 'cone' || w.kind === 'beam' ? Math.ceil(it.ammo) : it.ammo) : 0;
+  const ammo = !gun ? '' : h.rl.assist ? 'RELOAD' : `${mag}`, ch = gun && it.chambered ? '+1' : '', res = !gun ? '' : it.reserve === Infinity ? '∞' : String(Math.ceil(it.reserve));
   const buffs = (G.insta > time.game ? ` INSTA ${Math.ceil(G.insta - time.game)}` : '') + (G.double > time.game ? ` 2X ${Math.ceil(G.double - time.game)}` : '');
-  const k = `${it.wi}|${it.tier}|${ammo}|${res}|${Math.ceil(G.hp)}|${G.maxHp}|${G.round}|${G.points}|${buffs}|${Object.keys(G.perks).join()}`;
+  const k = `${it ? it.wi : -1}|${it ? it.tier : 0}|${ammo}|${ch}|${res}|${busyR}|${step}|${Math.ceil(G.hp)}|${G.maxHp}|${G.round}|${G.points}|${buffs}|${Object.keys(G.perks).join()}`;
   if (k === h.hudKey) return; h.hudKey = k;
   const c = h.hud.ctx, W = h.hud.w, H = h.hud.h; c.clearRect(0, 0, W, H);
   c.fillStyle = 'rgba(8,9,11,0.8)'; roundRect(c, 0, 0, W, H, 14); c.fill();
-  c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillStyle = it.tier === 2 ? '#ff7ad9' : it.tier === 1 ? '#ffb347' : '#cfd6dd'; c.font = '600 24px system-ui,sans-serif'; c.fillText(('★'.repeat(it.tier) + ' ' + w.name).trim(), 10, 20, W - 100);
+  c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillStyle = it && it.tier === 2 ? '#ff7ad9' : it && it.tier === 1 ? '#ffb347' : '#cfd6dd'; c.font = '600 24px system-ui,sans-serif'; c.fillText(it ? ('★'.repeat(it.tier) + ' ' + w.name).trim() : 'Hands free', 10, 20, W - 100);
   c.textAlign = 'right'; c.fillStyle = '#9aa6b2'; c.fillText(`R${G.round}`, W - 10, 20);
-  c.fillStyle = h.reloadT > 0 ? '#ffb84a' : it.ammo <= magOf(it) * 0.25 ? '#ff6a5a' : '#ffffff'; c.font = `800 ${ammo.length > 4 ? 30 : 54}px system-ui,sans-serif`; c.textAlign = 'left'; c.fillText(ammo, 10, 68); const aw = c.measureText(ammo).width;
-  if (res && h.reloadT <= 0) { c.fillStyle = '#9aa6b2'; c.font = '600 26px system-ui,sans-serif'; c.fillText('/ ' + res, 18 + aw, 76); }
+  // rounds in the magazine (+1 in the chamber) / reserve
+  c.fillStyle = h.rl.assist || busyR ? '#ffb84a' : gun && loaded(it) <= Math.max(1, magOf(it) * 0.25) ? '#ff6a5a' : '#ffffff'; c.font = `800 ${ammo.length > 4 ? 30 : 54}px system-ui,sans-serif`; c.textAlign = 'left'; c.fillText(ammo, 10, 68); let aw = c.measureText(ammo).width;
+  if (ch && !h.rl.assist) { c.font = '800 26px system-ui,sans-serif'; c.fillStyle = '#ffffff'; c.fillText(ch, 12 + aw, 56); aw += c.measureText(ch).width + 2; }
+  if (res && !h.rl.assist) { c.fillStyle = '#9aa6b2'; c.font = '600 26px system-ui,sans-serif'; c.fillText('/ ' + res, 18 + aw, 76); }
   c.textAlign = 'right'; c.fillStyle = '#ffd84a'; c.font = '800 46px system-ui,sans-serif'; c.fillText(String(G.points), W - 10, 70);
-  // health bar + perks + buffs
+  // health bar
   const bw = W - 20, frac = clamp(G.hp / G.maxHp, 0, 1); c.fillStyle = '#2a2d33'; roundRect(c, 10, 104, bw, 16, 8); c.fill(); c.fillStyle = frac > 0.5 ? '#63d98a' : frac > 0.25 ? '#ffd166' : '#ff5a4a'; if (frac > 0.02) { roundRect(c, 10, 104, bw * frac, 16, 8); c.fill(); }
-  let x = 10; for (const id of Object.keys(G.perks)) { c.fillStyle = '#' + PERKS[id].color.toString(16).padStart(6, '0'); c.beginPath(); c.arc(x + 12, 150, 12, 0, 7); c.fill(); c.fillStyle = '#111'; c.font = '900 18px system-ui,sans-serif'; c.textAlign = 'center'; c.fillText(PERKS[id].name[0], x + 12, 151); x += 30; }
-  c.textAlign = 'right'; c.fillStyle = '#fff'; c.font = '800 22px system-ui,sans-serif'; c.fillText(buffs.trim(), W - 10, 151);
+  if (step >= 0) { // manual reload: "eject → belt → insert → rack", the current step lit
+    const L = rig.hintLabels(h); let x = 10; c.textAlign = 'left'; c.font = '700 19px system-ui,sans-serif';
+    for (let i = 0; i < L.length; i++) { c.fillStyle = i === step ? '#ffb84a' : i < step ? '#6f7a84' : '#aab4be'; const s = L[i] + (i < L.length - 1 ? ' → ' : ''); c.fillText(s, x, 151, W - x - 6); x += c.measureText(s).width; }
+  } else { // perks + buffs
+    let x = 10; for (const id of Object.keys(G.perks)) { c.fillStyle = '#' + PERKS[id].color.toString(16).padStart(6, '0'); c.beginPath(); c.arc(x + 12, 150, 12, 0, 7); c.fill(); c.fillStyle = '#111'; c.font = '900 18px system-ui,sans-serif'; c.textAlign = 'center'; c.fillText(PERKS[id].name[0], x + 12, 151); x += 30; }
+    c.textAlign = 'right'; c.fillStyle = '#fff'; c.font = '800 22px system-ui,sans-serif'; c.fillText(buffs.trim(), W - 10, 151);
+  }
   h.hud.dirty();
 }
 
@@ -542,61 +572,25 @@ function updateProjectiles(dt, t) {
 }
 
 const muzzle = V(), aimDir = V(), aimRight = V(), aimUp = V(), aimPos = V();
-function aimVectors(h) {
-  const e = h.aim.matrixWorld.elements, [mu, mv] = h.gun.userData.muzzle;
-  aimRight.set(e[0], e[1], e[2]).normalize(); aimUp.set(e[4], e[5], e[6]).normalize(); aimDir.set(-e[8], -e[9], -e[10]).normalize(); aimPos.set(e[12], e[13], e[14]);
-  muzzle.copy(aimPos).addScaledVector(aimDir, mu).addScaledVector(aimUp, mv);
-}
+// The muzzle of the gun as it is this frame: recoil, weight lag, two-hand aim and wall push-out included (weapon/rig.js).
+function aimVectors(h) { muzzle.copy(h.mz); aimDir.copy(h.md); aimRight.copy(h.mr); aimUp.copy(h.mu); aimPos.copy(h.mo); }
 // Muzzle effect class and the spent case each gun throws (null = none: revolver keeps its brass, the double barrel
 // is broken open by hand, the nailer feeds a strip).
 const MUZZLE_CLASS = { pistol: 'pistol', revolver: 'pistol', sawed: 'shotgun', smg: 'smg', nailer: 'smg', pump: 'shotgun', dmr: 'sniper', ar: 'rifle', lmg: 'lmg', gl: 'pistol', xbow: 'pistol' };
 const CASING = { pistol: 'pistolBrass', smg: 'pistolBrass', pump: 'shotgunHull', dmr: 'rifleBrass', ar: 'rifleBrass', lmg: 'rifleBrass' };
 const GUN_OPTS = [{ tier: 0, indoor: true }, { tier: 1, indoor: true }, { tier: 2, indoor: true }];
-const _wp = V(), _wn = V(), _bp = V(), _bn = V(), _bq = V(), _fl = V();
-// Is this point on the wall inside a station's metal backing plate?
-function stationAt(p) {
-  for (let i = 0; i < R.stations.length; i++) {
-    const st = R.stations[i]; _bq.copy(p).sub(st.c);
-    if (Math.abs(_bq.dot(st.n)) < 0.06 && Math.abs(_bq.x * st.n.z - _bq.z * st.n.x) < FX_GAME.plateHalfW && Math.abs(_bq.y) < FX_GAME.plateHalfH) return true;
-  }
-  return false;
-}
-// Cheap ray test against the boards, frames and hanging glass of every opening (a plane per opening, then 2-D tests).
-// Returns 'wood' | 'glass' | 'frame' | null; the point and normal land in _bp / _bn. Frames stop a bullet, boards and
-// glass let it through (penetration proper arrives with the gun system).
-function rayBoards(o, d, maxT) {
-  let best = maxT, kind = null;
-  for (let i = 0; i < R.openings.length; i++) {
-    const op = R.openings[i], dn = d.dot(op.n); if (dn > -1e-4) continue;
-    const t = (op.pos.x + op.n.x * FX_GAME.plankDepth - o.x) * op.n.x / dn + (op.pos.z + op.n.z * FX_GAME.plankDepth - o.z) * op.n.z / dn;
-    if (t <= 0.02 || t >= best) continue;
-    const qx = o.x + d.x * t, qy = o.y + d.y * t, qz = o.z + d.z * t, u = (qx - op.pos.x) * op.right.x + (qz - op.pos.z) * op.right.z, au = Math.abs(u), F = op.frameW;
-    let k = null;
-    if (au < op.w / 2 + F && qy > op.y0 - 0.05 && qy < op.y0 + op.h + F && (au > op.w / 2 || qy > op.y0 + op.h)) k = 'frame';
-    else if (au < op.w / 2 + 0.15 && qy > op.y0 && qy < op.y0 + op.h + 0.1) {
-      for (let j = 0; j < op.planks.length; j++) { const pl = op.planks[j], m = pl.mesh; if (pl.hp <= 0 || !m.visible) continue; if (Math.abs(qy - (m.position.y + (u - m.position.x) * Math.sin(m.rotation.z))) < 0.0775) { k = 'wood'; break; } }
-      if (!k && op.shards.length && au < op.w / 2) { const S = op.shards; for (let j = 0; j < S.length; j += 6) if (inTri(u, qy, S[j], S[j + 1], S[j + 2], S[j + 3], S[j + 4], S[j + 5])) { k = 'glass'; break; } }
-    }
-    if (k) { best = t; kind = k; _bp.set(qx, qy, qz); _bn.copy(op.n); }
-  }
-  return kind;
-}
-function inTri(px, py, ax, ay, bx, by, cx, cy) {
-  const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by), d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy), d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
-  return !(((d1 < 0) || (d2 < 0) || (d3 < 0)) && ((d1 > 0) || (d2 > 0) || (d3 > 0)));
-}
+const _fl = V();
 function fireWeapon(h, it, w) {
-  aimVectors(h);
-  it.ammo--; h.rv += w.kick * 1.6; h.rpv += w.kick * 7; h.slideT = 1; if (h.gun.userData.roles.pump.length) h.pumpT = 0.0001; h.drumA += Math.PI / 3;
-  rumble(h, 0.35 + w.kick * 0.5, 30 + w.kick * 40); audio.gunshot(w, undefined, undefined, undefined, GUN_OPTS[it.tier] || GUN_OPTS[0]); ctx.emit('shot', h, w);
+  aimVectors(h); rig.fired(h, w); // recoil impulse (moves the gun, so the next shot), haptics on both hands, barrel heat
+  audio.gunshot(w, undefined, undefined, undefined, GUN_OPTS[it.tier] || GUN_OPTS[0]); ctx.emit('shot', h, w);
   // muzzle: flash sprites + smoke (more as the barrel heats), and a light flash on the real room
-  const energy = w.cls === 'energy'; h.heat = Math.min(1, h.heat + FX_GAME.heatPerShot);
+  const energy = w.cls === 'energy';
   imp.muzzle(muzzle.x, muzzle.y, muzzle.z, aimDir.x, aimDir.y, aimDir.z, energy ? 'energy' : MUZZLE_CLASS[w.id] || 'rifle', h.heat);
   const MF = MOOD.muzzleFlash; _fl.copy(muzzle).addScaledVector(aimDir, MF.forward);
   if (energy) mood.addFlash(_fl, w.glow || 0x88ccff, MOOD.energyFlash.intensity * settings.flash, MOOD.energyFlash.life, MOOD.energyFlash.radius);
   else mood.addFlash(_fl, MF.color, MF.intensity * settings.flash, MF.life, MF.radius);
-  const ck = w.kind === 'hitscan' ? CASING[w.id] : null;
-  if (ck) { const [eu, ev] = h.gun.userData.ejectAt; _a.copy(aimPos).addScaledVector(aimDir, eu).addScaledVector(aimUp, ev); imp.eject(ck, _a.x, _a.y, _a.z, aimRight.x - aimDir.x * 0.25, aimRight.y - aimDir.y * 0.25, aimRight.z - aimDir.z * 0.25, aimUp.x, aimUp.y, aimUp.z); }
+  const ck = w.kind === 'hitscan' ? CASING[w.id] : null, ej = ck && h.gun.userData.anchors.eject;
+  if (ej) { ej.getWorldPosition(_a); imp.eject(ck, _a.x, _a.y, _a.z, aimRight.x - aimDir.x * 0.25, aimRight.y - aimDir.y * 0.25, aimRight.z - aimDir.z * 0.25, aimUp.x, aimUp.y, aimUp.z); }
   const dmg = dmgOf(it);
   if (w.kind === 'proj') return launch(w.proj, h, it, w);
   if (w.kind === 'chain') { // lightning: first target near the ray, then jump
@@ -610,26 +604,19 @@ function fireWeapon(h, it, w) {
     }
     return;
   }
-  const pierce = w.pierce || 0, shotPower = Math.min(3, Math.max(0.15, dmg * w.pellets / ZOMBIE_AI.hitPowerDiv)); // the whole shot's punch (shotgun ~2)
+  // hitscan rounds with penetration and range falloff (weapon/fire.js); shotguns: one ray per pellet
+  const shotPower = Math.min(3, Math.max(0.15, dmg * w.pellets / ZOMBIE_AI.hitPowerDiv)), fxPower = Math.max(0.6, dmg / 30) * (w.pellets > 1 ? 0.5 : 1); // the whole shot's punch (shotgun ~2)
   for (let p = 0; p < w.pellets; p++) {
     const a = Math.random() * 6.283, r = Math.tan(w.spread) * Math.sqrt(Math.random());
     _a.copy(aimDir).addScaledVector(aimRight, Math.cos(a) * r).addScaledVector(aimUp, Math.sin(a) * r).normalize();
     if (p === 0 && rayDrops(muzzle, _a)) continue;
-    const wt = wallHit(muzzle, _a), solid = wt < Infinity; if (solid) { _wp.copy(R.hit.p); _wn.copy(R.hit.n); }
-    const hits = rayZombies(muzzle, _a, Math.min(w.range, wt)), n = Math.min(hits.length, 1 + pierce);
-    const stopT = hits.length > pierce ? hits[pierce].t : Math.min(wt, w.range);
-    const board = rayBoards(muzzle, _a, stopT); // boards and glass do not stop the round yet; a frame does
-    for (let k = 0; k < n; k++) { const hit = hits[k]; if (board === 'frame' && hit.t > _bp.distanceTo(muzzle)) break; _b.set(hit.px, hit.py, hit.pz); HIT_OPTS.head = hit.head; HIT_OPTS.zone = hit.zone; HIT_OPTS.bone = hit.bone; HIT_OPTS.point = _b; HIT_OPTS.dir = _a; HIT_OPTS.power = shotPower; HIT_OPTS.hand = h; hurtZombie(hit.z, dmg, HIT_OPTS); if (w.pin) hit.z.slow = w.pin; }
-    const power = Math.max(0.6, dmg / 30) * (w.pellets > 1 ? 0.5 : 1);
-    if (board) imp.impact(board === 'frame' ? 'wood' : board, _bp.x, _bp.y, _bp.z, _bn.x, _bn.y, _bn.z, _a.x, _a.y, _a.z, power);
-    if (solid && board !== 'frame' && hits.length <= pierce && wt < w.range) imp.impact(stationAt(_wp) ? 'metal' : 'plaster', _wp.x, _wp.y, _wp.z, _wn.x, _wn.y, _wn.z, _a.x, _a.y, _a.z, power);
-    if (w.beam) { const end = Math.min(wt, 40); fx.segs.seg(muzzle, _b.copy(muzzle).addScaledVector(_a, end), w.glow, 0.05, 0.3); fx.segs.seg(muzzle, _b, 0xffffff, 0.015, 0.3); }
+    const end = ballistics.hitscan(muzzle, _a, w, it, h, dmg, shotPower, fxPower);
+    if (w.beam) { const e = Math.min(end, 40); fx.segs.seg(muzzle, _b.copy(muzzle).addScaledVector(_a, e), w.glow, 0.05, 0.3); fx.segs.seg(muzzle, _b, 0xffffff, 0.015, 0.3); }
   }
 }
 const chainSeen = new Set();
-const HIT_OPTS = { head: false, zone: -1, bone: -1, point: null, dir: null, power: 0, hand: null, kind: 'bullet' }; // reused bullet-hit options (consumed at once)
 function coneTick(h, it, w, dt, t) {
-  aimVectors(h); it.ammo = Math.max(0, it.ammo - w.drain * dt); const cryo = w.cone === 'cryo';
+  aimVectors(h); consumeAmount(h.rl, it, w.drain * dt); const cryo = w.cone === 'cryo';
   for (let i = 0; i < 3; i++) { _a.copy(aimDir).addScaledVector(aimRight, (Math.random() - 0.5) * 0.3).addScaledVector(aimUp, (Math.random() - 0.5) * 0.3); const s = 6 + Math.random() * 2; if (cryo) glow.emit(muzzle.x, muzzle.y, muzzle.z, _a.x * s, _a.y * s, _a.z * s, 0.55, 0.85, 1, 0.5 + Math.random() * 0.2, 0.5); else glow.emit(muzzle.x, muzzle.y, muzzle.z, _a.x * s, _a.y * s + 0.4, _a.z * s, 1, 0.5 + Math.random() * 0.35, 0.12, 0.45 + Math.random() * 0.2, -0.6); }
   const cos = Math.cos(w.spread), reach = Math.min(w.range, wallHit(muzzle, aimDir) + 0.6), dmg = dmgOf(it);
   for (const z of zombies) {
@@ -640,112 +627,90 @@ function coneTick(h, it, w, dt, t) {
       else { z.burn = 3; hurtZombie(z, dmg * dt, { silent: true, hand: h }); if (Math.random() < dt * 2) award(POINTS.hit); }
     }
   }
-  loopTick(h, w); if (t > h.coneSnd) { h.coneSnd = t + 0.09; rumble(h, 0.25, 60); }
+  loopTick(h, w); if (t > h.coneSnd) { h.coneSnd = t + 0.09; rig.fired(h, w); }
 }
 // Looping weapon sound (flame / cryo / beam): started on the first tick, stopped when the trigger lets go.
 function loopTick(h, w) { h.looping = true; if (!h.loopH || !h.loopH.active) h.loopH = audio.loop(w.audio.loop, LOOP_OPTS); }
 const LOOP_OPTS = { gain: 1 };
 function beamTick(h, it, w, dt, t) {
-  aimVectors(h); it.ammo = Math.max(0, it.ammo - w.drain * dt); h.ramp = Math.min(1, h.ramp + dt / 1.5);
+  aimVectors(h); consumeAmount(h.rl, it, w.drain * dt); h.ramp = Math.min(1, h.ramp + dt / 1.5);
   const wt = wallHit(muzzle, aimDir), hits = rayZombies(muzzle, aimDir, Math.min(w.range, wt)), end = hits.length ? hits[0].t : Math.min(wt, 25);
   _b.copy(muzzle).addScaledVector(aimDir, end); fx.segs.seg(muzzle, _b, w.glow, 0.012 + h.ramp * 0.03, 0.05); fx.segs.seg(muzzle, _b, 0xffffff, 0.006 + h.ramp * 0.008, 0.05);
   if (hits.length) { const hit = hits[0]; hurtZombie(hit.z, dmgOf(it) * (1 + h.ramp * 2.2) * (hit.head ? 1.6 : 1) * dt, { silent: true, head: hit.head, zone: hit.zone, scaled: true, hand: h }); hit.z.flash = 0.5; glow.burst(_b, 2, 2, 1, 0.4, 0.85, 0.2, 2); if (Math.random() < dt * 4) award(POINTS.hit); }
   else if (wt < 25 && Math.random() < dt * 20) glow.burst(_b, 2, 1.5, 1, 0.5, 0.9, 0.2, 3);
-  loopTick(h, w); if (h.loopH) h.loopH.set(undefined, 0, 0, 0, 0.7 + h.ramp * 0.6); if (t > h.coneSnd) { h.coneSnd = t + 0.07; rumble(h, 0.2 + h.ramp * 0.3, 50); }
+  loopTick(h, w); if (h.loopH) h.loopH.set(undefined, 0, 0, 0, 0.7 + h.ramp * 0.6); if (t > h.coneSnd) { h.coneSnd = t + 0.07; rig.fired(h, w); }
 }
-function startReload(h, it, w) {
-  if (h.reloadT > 0 || w.kind === 'melee' || it.ammo >= magOf(it)) return;
-  if (it.reserve <= 0) { audio.play('ui.deny'); return; }
-  h.reloadLen = h.reloadT = w.reload * (G.perks.hands ? 0.5 : 1); h.magDropped = false; h.racked = false; h.inserted = false; stopLoop(h);
-  audio.foley('handling'); rumble(h, 0.4, 40);
-}
-const PUMP_FWD = { when: 0.12 };
-function animateGun(h, it, w, dt, t) {
-  const gun = h.gun, roles = gun.userData.roles;
-  // recoil spring
-  h.rv += (-h.rz * 260 - h.rv * 22) * dt; h.rz += h.rv * dt; h.rpv += (-h.rp * 220 - h.rpv * 20) * dt; h.rp += h.rpv * dt;
-  let roll = 0, tilt = 0, magY = 0, magVisible = true, rack = 0;
-  if (h.reloadT > 0) { // 0-0.25 drop the mag, 0.4-0.65 seat a new one, 0.78-0.95 rack
-    const u = 1 - h.reloadT / h.reloadLen, ease = (x) => clamp(x, 0, 1);
-    const inOut = Math.min(ease(u / 0.15), ease((1 - u) / 0.12)); roll = 0.75 * inOut; tilt = 0.35 * inOut;
-    if (u < 0.25) { magY = -0.12 * ease(u / 0.2); if (u > 0.12 && !h.magDropped) { h.magDropped = true; aimVectors(h); if (roles.mag.length) fx.debris.spawnV(w.cls === 'energy' ? 'energyCell' : 'magazine', _a.copy(aimPos).addScaledVector(aimUp, -0.08).addScaledVector(aimDir, 0.05), _b.set((Math.random() - 0.5) * 0.4, -0.5, (Math.random() - 0.5) * 0.4)); audio.foley(w.cls === 'energy' ? 'cellEject' : 'magEject'); } }
-    else if (u < 0.4) magVisible = false;
-    else if (u < 0.65) { magY = -0.14 * (1 - ease((u - 0.4) / 0.22)); if (u > 0.6 && !h.inserted) { h.inserted = true; audio.foley(w.cls === 'energy' ? 'cellInsert' : 'magInsert'); rumble(h, 0.6, 40); } }
-    if (u > 0.78 && u < 0.95) { rack = Math.sin(((u - 0.78) / 0.17) * Math.PI); if (!h.racked) { h.racked = true; audio.foley(w.cls === 'energy' ? 'cellCharge' : roles.pump.length ? 'pumpBack' : 'slideRack'); rumble(h, 0.5, 30); } }
-    if (w.cls === 'energy' && Math.random() < dt * 20) { aimVectors(h); glow.emit(aimPos.x, aimPos.y + 0.05, aimPos.z, (Math.random() - 0.5) * 0.3, 0.6, (Math.random() - 0.5) * 0.3, 0.8, 0.9, 1, 0.5, -0.5); }
+// The trigger: a press on an empty / open / unracked gun clicks (dry fire). Manual reloads are the player's job; with
+// assisted reloads (and on the desktop preview) a click on an empty gun, or holding the trigger on one, starts the reload.
+function triggerGun(h, it, w, dt, t) {
+  const rl = h.rl, auto = rig.assisted();
+  if (h.trigDown && !onTrigger(rl, it) && auto && loaded(it) <= 0 && !rl.assist) startAssisted(rl, it, G.perks.hands ? 0.5 : 1);
+  if (auto && h.trig && loaded(it) <= 0 && !rl.assist && rl.cycleT <= 0 && it.reserve > 0) startAssisted(rl, it, G.perks.hands ? 0.5 : 1);
+  if (w.kind === 'cone') { if (h.trig && canFire(rl, it)) coneTick(h, it, w, dt, t); return; }
+  if (w.kind === 'beam') { if (h.trig && canFire(rl, it)) beamTick(h, it, w, dt, t); else h.ramp = Math.max(0, h.ramp - dt * 2); return; }
+  if (w.spin) { h.spin = clamp(h.spin + (h.trig ? dt : -dt * 2), 0, w.spin); if (h.trig && h.spin < w.spin && t > h.coneSnd) { h.coneSnd = t + 0.06; sfx.tone(200 + (h.spin / w.spin) * 500, 0.06, { gain: 0.1, type: 'sawtooth' }); } }
+  const want = w.auto ? h.trig && (!w.spin || h.spin >= w.spin) : h.trigDown;
+  if (want && h.cool <= 0 && canFire(rl, it)) { // exact rpm at any frame rate: carry the part of the interval already spent, and catch up within a long frame
+    const gap = 60 / (w.rpm * (G.perks.overdrive ? 1.33 : 1)); let n = 0;
+    if (h.idle) h.cool = 0; // the gun was idle: this shot leaves now
+    do { fireWeapon(h, it, w); consumeRound(rl, it); h.cool += gap; } while (w.auto && h.cool <= 0 && canFire(rl, it) && ++n < FIRE.maxShotsPerFrame);
+    if (h.cool < 0) h.cool = 0; // never bank shots past the cap
   }
-  gun.position.set(0, h.rp * 0.004, h.rz * 0.05); gun.rotation.set(h.rp * 0.02 + tilt, 0, roll * (h.ctrl && h.ctrl.handedness === 'left' ? -1 : 1));
-  h.slideT = Math.max(0, h.slideT - dt * 14); const locked = w.kind === 'hitscan' && it.ammo <= 0 && h.reloadT <= 0 ? 1 : 0;
-  for (const m of roles.slide) m.position.z = m.userData.home.z + Math.max(h.slideT, rack, locked) * 0.035;
-  if (h.pumpT > 0) { h.pumpT += dt / 0.4; const k = Math.sin(clamp((h.pumpT - 0.25) / 0.75, 0, 1) * Math.PI); for (const m of roles.pump) m.position.z = m.userData.home.z + k * 0.075; if (h.pumpT > 0.6 && !h.pumped) { h.pumped = true; audio.foley('pumpBack'); audio.foley('pumpForward', undefined, undefined, undefined, PUMP_FWD); } if (h.pumpT >= 1) { h.pumpT = 0; h.pumped = false; } }
-  for (const m of roles.pump) if (rack) m.position.z = m.userData.home.z + rack * 0.075;
-  for (const m of roles.mag) { m.position.y = m.userData.home.y + magY; m.visible = magVisible; }
-  for (const m of roles.drum) m.rotation.z += (h.drumA - m.rotation.z) * Math.min(1, dt * 18);
-  if (roles.spin) roles.spin.rotation.z += dt * 40 * (w.spin ? h.spin / w.spin : 0);
-  for (const m of roles.disc) { m.rotation.y += dt * 12; m.visible = it.ammo > 0 && h.reloadT <= 0; }
-  const gm = gun.userData.glowMat, base = it.tier === 2 ? 0xff5ad1 : it.tier === 1 ? 0xffb347 : (w.glow || 0xffffff); gm.color.set(base).multiplyScalar(h.reloadT > 0 ? 0.25 : 0.75 + 0.25 * Math.sin(t * 6) + h.ramp * 0.6 + h.slideT * 0.5);
 }
 function updateHand(h, dt, t) {
   const playing = (G.state === 'wave' || G.state === 'intermission') && !G.paused;
-  const it = G.inv[h.slot]; if (!it || !h.gun) return;
-  if (h.cycle && h.reloadT <= 0 && playing) cycleWeapon(h, h.cycle);
-  const it2 = G.inv[h.slot], w = WEAPONS[it2.wi], ready = h.cool <= 0; h.cool -= dt;
-  h.dot.visible = false; h.heat = Math.max(0, h.heat - dt * FX_GAME.heatCool); h.looping = false;
+  if (playing && h.holster) holster(h);
+  if (h.cycle && playing) cycleWeapon(h, h.cycle);
+  const it = h.slot >= 0 ? G.inv[h.slot] : null, w = it ? WEAPONS[it.wi] : null; h.idle = h.cool <= 0; h.cool -= dt;
+  h.dot.visible = false; h.looping = false;
   if (h.flickDown && h === lightHand()) settings.set('flashlight', !settings.flashlight); // stick flick down on the light hand
-  if (playing) {
+  if (playing && it) {
     if (w.kind === 'melee') {
-      aimVectors(h); h.tip.copy(muzzle);
-      if (h.tipOk) {
-        const speed = h.tip.distanceTo(h.tipPrev) / Math.max(dt, 1e-3);
-        if (speed > 1.6) {
-          if (t > h.swingT) { h.swingT = t + 0.4; audio.play(w.audio.swing, h.tip.x, h.tip.y, h.tip.z); }
-          _a.copy(aimPos).addScaledVector(aimDir, h.gun.userData.bladeFrom);
-          for (const z of zombies) {
-            if (!alive(z) || z.meleeCd > 0) continue;
-            const hd = pointSegDist(_a, h.tip, z.head); let bd = Infinity; for (let i = 0; i <= 4; i++) { _c.copy(_a).lerp(h.tip, i / 4); bd = Math.min(bd, pointSegDist(z.chestA, z.chestB, _c)); }
-            const s = z.scale, zone = zs.bladeHit(z, _a, h.tip), near = !z.headless && hd < 0.2 * s, body = bd < 0.28 * s * z.type.wide;
-            if (zone >= 0 || near || body) { // the blade's own line through the hit zones decides the zone (limbs can come off); else the old proximity test
-              const head = zone === 0 || (zone < 0 && near), sf = clamp(speed / 3, 0.6, 1.6), dm = dmgOf(it2) * (head ? 2 : 1) * sf; z.meleeCd = 0.35;
-              if (zone >= 0) _f.set(zs.bladeInfo.px, zs.bladeInfo.py, zs.bladeInfo.pz); else _f.copy(head ? z.head : h.tip);
-              hurtZombie(z, dm, { head, zone: zone >= 0 ? zone : head ? 0 : 1, bone: zone >= 0 ? zs.bladeInfo.bone : head ? 4 : 2, scaled: true, kind: 'melee', point: _f, dir: _e.copy(h.tip).sub(h.tipPrev).normalize(), power: Math.min(3, dmgOf(it2) * sf / ZOMBIE_AI.meleePowerDiv), hand: h, melee: true }); rumble(h, 1, 60); audio.play(w.audio.hit, h.tip.x, h.tip.y, h.tip.z); if (w.glow) glow.burst(h.tip, 8, 2, 0.4, 0.9, 1, 0.25, 0); }
+      if (rig.bladeSeg(h, _a, h.tip)) {
+        if (h.tipOk) {
+          const speed = h.tip.distanceTo(h.tipPrev) / Math.max(dt, 1e-3);
+          if (speed > 1.6) {
+            if (t > h.swingT) { h.swingT = t + 0.4; audio.play(w.audio.swing, h.tip.x, h.tip.y, h.tip.z); }
+            for (const z of zombies) {
+              if (!alive(z) || z.meleeCd > 0) continue;
+              const hd = pointSegDist(_a, h.tip, z.head); let bd = Infinity; for (let i = 0; i <= 4; i++) { _c.copy(_a).lerp(h.tip, i / 4); bd = Math.min(bd, pointSegDist(z.chestA, z.chestB, _c)); }
+              const s = z.scale, zone = zs.bladeHit(z, _a, h.tip), near = !z.headless && hd < 0.2 * s, body = bd < 0.28 * s * z.type.wide;
+              if (zone >= 0 || near || body) { // the blade's own line through the hit zones decides the zone (limbs can come off); else the old proximity test
+                // velocity-based: damage and push scale with the blade speed, the cut runs along the blade's motion
+                const head = zone === 0 || (zone < 0 && near), sf = clamp(speed / 3, 0.6, 1.6), dm = dmgOf(it) * (head ? 2 : 1) * sf; z.meleeCd = 0.35;
+                if (zone >= 0) _f.set(zs.bladeInfo.px, zs.bladeInfo.py, zs.bladeInfo.pz); else _f.copy(head ? z.head : h.tip);
+                hurtZombie(z, dm, { head, zone: zone >= 0 ? zone : head ? 0 : 1, bone: zone >= 0 ? zs.bladeInfo.bone : head ? 4 : 2, scaled: true, kind: 'melee', point: _f, dir: _e.copy(h.tip).sub(h.tipPrev).normalize(), power: clamp(speed / ZOMBIE_AI.meleeSpeedPower, 0.3, 3) * (w.glow ? 1.4 : 1), hand: h, melee: true });
+                rig.meleeHit(h, w, speed); audio.play(w.audio.hit, h.tip.x, h.tip.y, h.tip.z); if (w.glow) glow.burst(h.tip, 8, 2, 0.4, 0.9, 1, 0.25, 0);
+              }
+            }
+            for (const d of drops) if (d.life > 0 && pointSegDist(_a, h.tip, d.p.mesh.position) < 0.25) collectDrop(d);
           }
-          for (const d of drops) if (d.life > 0 && pointSegDist(_a, h.tip, d.p.mesh.position) < 0.25) collectDrop(d);
         }
+        h.tipPrev.copy(h.tip); h.tipOk = true;
       }
-      h.tipPrev.copy(h.tip); h.tipOk = true;
     } else {
-      if (h.reloadT > 0) { h.reloadT -= dt; if (h.reloadT <= 0) { const need = magOf(it2) - it2.ammo, take = Math.min(need, it2.reserve); it2.ammo += take; if (it2.reserve !== Infinity) it2.reserve -= take; } }
-      else if (h.reloadDown) startReload(h, it2, w);
-      else if (it2.ammo <= 0) { if (h.trigDown) { audio.foley('dryFire'); startReload(h, it2, w); } h.ramp = 0; }
-      else if (w.kind === 'cone') { if (h.trig) coneTick(h, it2, w, dt, t); }
-      else if (w.kind === 'beam') { if (h.trig) beamTick(h, it2, w, dt, t); else h.ramp = Math.max(0, h.ramp - dt * 2); }
-      else {
-        if (w.spin) { h.spin = clamp(h.spin + (h.trig ? dt : -dt * 2), 0, w.spin); if (h.trig && h.spin < w.spin && t > h.coneSnd) { h.coneSnd = t + 0.06; sfx.tone(200 + (h.spin / w.spin) * 500, 0.06, { gain: 0.1, type: 'sawtooth' }); } }
-        const want = w.auto ? h.trig && (!w.spin || h.spin >= w.spin) : h.trigDown;
-        if (want && h.cool <= 0) { // exact rpm at any frame rate: carry the part of the interval already spent, and catch up within a long frame
-          const gap = 60 / (w.rpm * (G.perks.overdrive ? 1.33 : 1)); let n = 0;
-          if (ready) h.cool = 0; // the gun was idle: this shot leaves now
-          do { fireWeapon(h, it2, w); h.cool += gap; } while (w.auto && h.cool <= 0 && it2.ammo > 0 && ++n < FIRE.maxShotsPerFrame);
-          if (h.cool < 0) h.cool = 0; // never bank shots past the cap
-        }
-      }
+      if (h.reloadDown) rig.reloadButton(h);
+      triggerGun(h, it, w, dt, t);
       if (settings.aimDot) { // red dot on whatever the barrel is pointing at
         aimVectors(h); const wt = wallHit(muzzle, aimDir), hz = rayZombies(muzzle, aimDir, Math.min(wt, 30)), d = hz.length ? hz[0].t : Math.min(wt, 30);
         if (d < 30) { h.dot.position.copy(muzzle).addScaledVector(aimDir, d - 0.02); h.dot.scale.setScalar(0.004 + d * 0.0022); h.dot.visible = true; }
       }
     }
-    // wall stations + barricade repair on the grip button
+  }
+  if (playing) {
+    // wall stations + barricade repair on the grip button (a grip the rig used for a two-hand hold or a reload is not a buy)
     h.aim.getWorldPosition(_a); h.aim.getWorldDirection(_b).negate(); let target = null, bd = 0.3;
     for (const st of R.stations) { _c.copy(st.pos).sub(_a); const tca = _c.dot(_b); if (tca < 0.15 || tca > 6) continue; const off = Math.sqrt(Math.max(0, _c.lengthSq() - tca * tca)); if (off < bd) { bd = off; target = st; } }
     h.target = target; if (target) target.hot = 0.25;
-    const near = R.openings.find((op) => Math.hypot(op.pos.x - _a.x, op.pos.z - _a.z) < 1.2 && op.planks.some((p) => p.hp < PLANK_HP) && !zs.opBusy(op));
-    if (h.squeezeDown && target) interact(target, h);
-    else if (h.squeeze && near && !target) {
+    const free = !h.gripUsed && !h.supporting && !h.holding && !h.racking;
+    const near = free && R.openings.find((op) => Math.hypot(op.pos.x - _a.x, op.pos.z - _a.z) < 1.2 && op.planks.some((p) => p.hp < PLANK_HP) && !zs.opBusy(op));
+    if (free && h.squeezeDown && target) interact(target, h);
+    else if (free && h.squeeze && near && !target) {
       if ((h.repairT -= dt) <= 0) { const p = near.planks.find((q) => q.hp <= 0) || near.planks.find((q) => q.hp < PLANK_HP); if (p) { repairPlank(p); h.repairT = 0.6; rumble(h, 0.8, 50); audio.play('barricade.repair', _c.copy(p.mesh.position).applyMatrix4(near.group.matrix).x, _c.y, _c.z); if (G.plankPts < 60) { G.plankPts += POINTS.plank; award(POINTS.plank, _c.copy(p.mesh.position).applyMatrix4(near.group.matrix)); } } }
     } else h.repairT = 0;
   }
   if (!h.looping && h.loopH) stopLoop(h);
-  animateGun(h, it2, w, dt, t); drawHud(h);
+  drawHud(h);
 }
 
 // ---- buying
@@ -757,7 +722,7 @@ function interact(st, h) {
   G.points -= o.price; audio.play('ui.buy'); rumble(h, 0.7, 80);
   if (st.kind === 'w') giveWeapon(st.wi, h);
   if (st.kind === 'perk') { G.perks[st.id] = true; if (st.id === 'iron') { G.maxHp = 220; G.hp = 220; } say(PERKS[st.id].name.toUpperCase(), PERKS[st.id].note, 2.5, '#' + PERKS[st.id].color.toString(16).padStart(6, '0')); }
-  if (st.kind === 'bench') { const it = G.inv[h.slot]; it.tier++; it.ammo = magOf(it); it.reserve = reserveMax(it); equip(h, h.slot); glow.burst(st.pos, 40, 3, 0.7, 0.5, 1, 0.7, 0, 0.5); say('OVERCLOCKED', `${WEAPONS[it.wi].name} — tier ${it.tier}`, 2.5, '#9a7bff'); sfx.tone(220, 0.6, { slideTo: 1760, gain: 0.4, type: 'sawtooth' }); }
+  if (st.kind === 'bench') { const it = G.inv[h.slot]; it.tier++; refill(it); glow.burst(st.pos, 40, 3, 0.7, 0.5, 1, 0.7, 0, 0.5); say('OVERCLOCKED', `${WEAPONS[it.wi].name} — tier ${it.tier}`, 2.5, '#9a7bff'); sfx.tone(220, 0.6, { slideTo: 1760, gain: 0.4, type: 'sawtooth' }); }
   if (st.kind === 'crate') { st.busy = 2.4; st.hand = h; st.rollT = 0; const pool = WEAPONS.map((w, i) => i).filter((i) => WEAPONS[i].crate && !G.inv.some((q) => q.wi === i)); st.result = pick(pool.length ? pool : [WI.ar]); }
   R.stations.forEach((s) => { s.key = ''; drawStation(s); }); hands.forEach((x) => { x.hudKey = ''; });
   ctx.emit('purchase', st);
@@ -807,7 +772,7 @@ function newGame() {
   projs.forEach((p) => { p.life = 0; p.hole = 0; p.g.visible = false; }); drops.forEach((d) => { d.life = 0; d.p.mesh.visible = false; }); fx.clear();
   G.inv.push({ wi: WI.pistol, tier: 0, ammo: WEAPONS[WI.pistol].mag, reserve: Infinity }, { wi: WI.machete, tier: 0, ammo: 0, reserve: 0 });
   const right = hands.find((h) => h.ctrl && h.ctrl.handedness === 'right') || hands[hands.length - 1], left = hands.find((h) => h !== right);
-  if (right) equip(right, 0); if (left) equip(left, 1);
+  if (right) equip(right, 0, true); if (left) equip(left, 1, true);
   R.stations.forEach((s) => { s.key = ''; s.busy = 0; if (s.slot) s.slot.clear(); drawStation(s); });
   repairAll(); menu.hide(); nextRound();
 }
@@ -883,20 +848,22 @@ const menu = (() => {
       txt(c, 'LEFT', 452, 640, '800 26px system-ui,sans-serif', '#8d949c', 'center'); txt(c, 'RIGHT', 848, 640, '800 26px system-ui,sans-serif', '#8d949c', 'center');
       callout(c, 870, 215, 990, 150, 'TRIGGER', 'Fire · select in menus', 'left');
       callout(c, 900, 306, 990, 268, 'B', 'Next weapon', 'left');
-      callout(c, 874, 366, 990, 386, 'A', 'Reload', 'left');
-      callout(c, 892, 535, 990, 504, 'GRIP', 'Buy what you point at', 'left'); txt(c, 'Hold by boards to repair', 1002, 552, '500 25px system-ui,sans-serif', '#c9d0d8', 'left', 290);
+      callout(c, 874, 366, 990, 386, 'A', 'Drop mag · slide release', 'left');
+      callout(c, 892, 535, 990, 504, 'GRIP', 'Empty hand at the other gun:', 'left'); txt(c, 'hold it two-handed. Else buy /', 1002, 552, '500 25px system-ui,sans-serif', '#c9d0d8', 'left', 290); txt(c, 'repair · grab mags at the belt', 1002, 584, '500 25px system-ui,sans-serif', '#c9d0d8', 'left', 290);
       callout(c, 430, 215, 310, 150, 'TRIGGER', 'Fire · select in menus', 'right');
       callout(c, 400, 306, 310, 268, 'Y', 'Next weapon', 'right');
-      callout(c, 426, 366, 310, 386, 'X', 'Reload', 'right');
-      callout(c, 408, 535, 310, 504, 'GRIP', 'Buy · repair', 'right');
+      callout(c, 426, 366, 310, 386, 'X', 'Drop mag · release', 'right');
+      callout(c, 408, 535, 310, 504, 'GRIP', 'Two-hand · buy · repair', 'right');
       c.strokeStyle = '#ff7a66'; c.lineWidth = 3; c.beginPath(); c.moveTo(508, 322); c.lineTo(650, 110); c.lineTo(792, 322); c.stroke();
-      txt(c, 'THUMBSTICK', 650, 126, '800 30px system-ui,sans-serif', '#ffffff', 'center'); txt(c, 'Flick ← → : switch weapon', 650, 160, '500 25px system-ui,sans-serif', '#c9d0d8', 'center'); txt(c, 'Click : pause menu', 650, 192, '500 25px system-ui,sans-serif', '#c9d0d8', 'center');
-      txt(c, 'Each hand holds its own weapon. Blades need a real swing, not a trigger pull.', W / 2, 700, '500 27px system-ui,sans-serif', '#c9d0d8', 'center', W - 80);
+      txt(c, 'THUMBSTICK', 650, 102, '800 30px system-ui,sans-serif', '#ffffff', 'center'); txt(c, 'Flick ← → : switch weapon', 650, 136, '500 25px system-ui,sans-serif', '#c9d0d8', 'center'); txt(c, 'Flick ↑ : hands free / draw', 650, 166, '500 25px system-ui,sans-serif', '#c9d0d8', 'center'); txt(c, 'Click : pause menu', 650, 196, '500 25px system-ui,sans-serif', '#c9d0d8', 'center');
+      txt(c, 'RELOAD: A/X drops the mag → reach to your belt and squeeze GRIP → bring the mag to the gun → rack the slide back (or A/X).', W / 2, 672, '600 25px system-ui,sans-serif', '#ffcf4a', 'center', W - 60);
+      txt(c, 'One hand: dip the empty magwell to your belt. Revolvers: X opens, point up to dump, load, flick shut. Settings › Reload: Assisted.', W / 2, 706, '500 23px system-ui,sans-serif', '#c9d0d8', 'center', W - 60);
+      txt(c, 'Two hands: flick ↑ to free a hand, then squeeze GRIP on the other gun\'s fore-end. Blades need a real swing.', W / 2, 740, '500 23px system-ui,sans-serif', '#c9d0d8', 'center', W - 60);
     } else if (page === 'settings') {
       txt(c, 'SETTINGS', W / 2, 64, '900 56px system-ui,sans-serif', '#ff5a4a', 'center');
-      txt(c, `Running at ${ctx.quality.name}${settings.quality === 'auto' ? ' (auto)' : ''}. Render scale changes apply the next time you enter.`, W / 2, 610, '500 26px system-ui,sans-serif', '#c9d0d8', 'center', W - 80);
-      txt(c, 'Blackout dims your real room; the flashlight on your gun and muzzle flashes light it up.', W / 2, 652, '500 24px system-ui,sans-serif', '#8d949c', 'center', W - 80);
-      txt(c, 'Flick the thumbstick down on your gun hand to switch the flashlight.', W / 2, 690, '500 24px system-ui,sans-serif', '#8d949c', 'center', W - 80);
+      txt(c, `Running at ${ctx.quality.name}${settings.quality === 'auto' ? ' (auto)' : ''}. Render scale changes apply the next time you enter.`, W / 2, 638, '500 26px system-ui,sans-serif', '#c9d0d8', 'center', W - 80);
+      txt(c, 'Blackout dims your real room; the flashlight on your gun and muzzle flashes light it up.', W / 2, 676, '500 24px system-ui,sans-serif', '#8d949c', 'center', W - 80);
+      txt(c, 'Weighted guns trail heavy hands a little; 1:1 locks them to the controller (recoil stays).', W / 2, 710, '500 24px system-ui,sans-serif', '#8d949c', 'center', W - 80);
     } else if (page === 'howto') {
       txt(c, 'HOW IT WORKS', W / 2, 60, '900 56px system-ui,sans-serif', '#ff5a4a', 'center');
       const rows = [
@@ -929,15 +896,19 @@ const menu = (() => {
       B.push(btn(cx, 340, 600, 'PLAY AGAIN', () => newGame(), () => true, 40));
       B.push(btn(cx, 432, 600, 'MAIN MENU', () => { G.state = 'menu'; clearField(); go('main'); }));
     } else if (page === 'settings') {
-      const L = 90, Rx = 670, bw = 540;
-      B.push(btn(L, 130, bw, () => `Quality: ${settings.quality}`, () => { settings.cycle('quality'); build(); }, null, 28));
-      B.push(btn(Rx, 130, bw, () => `Blackout: ${blackoutName()}`, () => { settings.set('blackout', nextBlackout()); }, null, 28));
-      B.push(btn(L, 222, bw, () => `Flashlight: ${settings.flashlight ? 'on' : 'off'}`, () => { settings.cycle('flashlight'); }, null, 28));
-      B.push(btn(Rx, 222, bw, () => `Flash intensity: ${flashName()}`, () => { settings.set('flash', nextFlash()); }, null, 28));
-      B.push(btn(L, 314, bw, () => `Aim dot: ${settings.aimDot ? 'on' : 'off'}`, () => { settings.cycle('aimDot'); }, null, 28));
-      B.push(btn(Rx, 314, bw, () => `Performance HUD: ${settings.perfHud ? 'on' : 'off'}`, () => { settings.cycle('perfHud'); }, null, 28));
-      B.push(btn(L, 406, bw, () => `Volume: ${Math.round(settings.volume * 100)}%`, () => { settings.set('volume', nextVolume()); }, null, 28));
-      B.push(btn(Rx, 406, bw, () => `Difficulty: ${settings.difficulty}`, () => { settings.cycle('difficulty'); }, null, 28));
+      const L = 90, Rx = 670, bw = 540; // rows 82 px apart (buttons are 74 px tall)
+      B.push(btn(L, 112, bw, () => `Quality: ${settings.quality}`, () => { settings.cycle('quality'); build(); }, null, 28));
+      B.push(btn(Rx, 112, bw, () => `Blackout: ${blackoutName()}`, () => { settings.set('blackout', nextBlackout()); }, null, 28));
+      B.push(btn(L, 194, bw, () => `Flashlight: ${settings.flashlight ? 'on' : 'off'}`, () => { settings.cycle('flashlight'); }, null, 28));
+      B.push(btn(Rx, 194, bw, () => `Flash intensity: ${flashName()}`, () => { settings.set('flash', nextFlash()); }, null, 28));
+      B.push(btn(L, 276, bw, () => `Aim dot: ${settings.aimDot ? 'on' : 'off'}`, () => { settings.cycle('aimDot'); }, null, 28));
+      B.push(btn(Rx, 276, bw, () => `Performance HUD: ${settings.perfHud ? 'on' : 'off'}`, () => { settings.cycle('perfHud'); }, null, 28));
+      B.push(btn(L, 358, bw, () => `Volume: ${Math.round(settings.volume * 100)}%`, () => { settings.set('volume', nextVolume()); }, null, 28));
+      B.push(btn(Rx, 358, bw, () => `Difficulty: ${settings.difficulty}`, () => { settings.cycle('difficulty'); }, null, 28));
+      B.push(btn(L, 440, bw, () => `Reload: ${settings.reload === 'manual' ? 'Manual' : 'Assisted'}`, () => { settings.cycle('reload'); }, null, 28));
+      B.push(btn(Rx, 440, bw, () => `Weapon weight: ${settings.weight === 'weighted' ? 'Weighted' : '1:1'}`, () => { settings.cycle('weight'); }, null, 28));
+      B.push(btn(L, 522, bw, () => `Body: ${settings.arms === 'arms' ? 'Hands + arms' : 'Hands only'}`, () => { settings.cycle('arms'); }, null, 28));
+      B.push(btn(Rx, 522, bw, () => `Floor: ${settings.floor}`, () => { settings.cycle('floor'); }, null, 28));
       B.push(btn(60, H - 100, 260, '← BACK', () => go(G.paused ? 'pause' : 'main'), null, 26));
     } else {
       B.push(btn(60, H - 100, 260, '← BACK', () => go(G.paused ? 'pause' : 'main'), null, 26));
@@ -1012,19 +983,20 @@ function readInput() {
     if (opt.bot && !menu.visible) {
       let best = null, bd = Infinity; for (const z of zombies) { if (!alive(z) || z.depth > 5) continue; const d = z.head.distanceTo(headPos); if (d < bd) { bd = d; best = z; } }
       if (best) camera.lookAt(best.chestB); converge(h);
-      const w = h.gun && WEAPONS[G.inv[h.slot].wi], trig = !!best; h.trigDown = trig && (!h.trig || !(w && w.auto)); h.trig = trig; h.cycle = 0; h.reloadDown = false; h.squeeze = h.squeezeDown = false; h.stickDown = false; h.flickDown = false;
+      const w = h.gun && G.inv[h.slot] && WEAPONS[G.inv[h.slot].wi], trig = !!best; h.trigDown = trig && (!h.trig || !(w && w.auto)); h.trig = trig; h.cycle = 0; h.reloadDown = false; h.squeeze = h.squeezeDown = false; h.stickDown = false; h.flickDown = false; h.holster = false;
       return;
     }
     camera.rotation.set(look.pitch, look.yaw, 0); converge(h);
     h.trigDown = mouseDown && !h.trig; h.trig = mouseDown; const sq = !!keys.KeyF; h.squeezeDown = sq && !h.squeeze; h.squeeze = sq; h.reloadDown = !!keys.KeyR; keys.KeyR = false;
     h.cycle = wheel || (keys.KeyE ? 1 : keys.KeyQ ? -1 : 0); wheel = 0; keys.KeyE = keys.KeyQ = false; h.stickDown = !!keys.Escape || !!keys.KeyP; keys.Escape = keys.KeyP = false;
     h.flickDown = !!keys.KeyL; keys.KeyL = false; // L: flashlight
+    h.holster = !!keys.KeyH; keys.KeyH = false;   // H: hands free / draw again
     return;
   }
   controllers.update();
   hands.forEach((h) => {
     const c = h.ctrl, gp = c.gamepad, stick = !!(gp && gp.buttons[3] && gp.buttons[3].pressed);
-    h.trig = c.trig; h.trigDown = c.trigDown; h.squeezeDown = c.squeezeDown; h.squeeze = c.squeeze; h.reloadDown = c.aDown; h.cycle = c.bDown ? 1 : c.flickX; h.flickDown = c.flickY > 0; h.stickDown = stick && !h.stick; h.stick = stick; h.root.visible = c.connected;
+    h.trig = c.trig; h.trigDown = c.trigDown; h.squeezeDown = c.squeezeDown; h.squeeze = c.squeeze; h.reloadDown = c.aDown; h.cycle = c.bDown ? 1 : c.flickX; h.flickDown = c.flickY > 0; h.holster = c.flickY < 0; h.stickDown = stick && !h.stick; h.stick = stick; h.root.visible = c.connected;
   });
 }
 let lastT = 0;
@@ -1040,7 +1012,10 @@ renderer.setAnimationLoop((now, frame) => {
     readInput();
     const active = (G.state === 'wave' || G.state === 'intermission');
     if (active && hands.some((h) => h.stickDown)) { G.paused = !G.paused; if (G.paused) menu.show('pause'); else menu.hide(); }
-    for (const h of hands) { h.aim.updateWorldMatrix(true, false); if (G.desktop || h.ctrl.connected) updateHand(h, dt, t); else h.dot.visible = false; }
+    const playing = active && !G.paused;
+    rig.pre(dt, playing, cam); // guns posed (lag, recoil, two-hand aim, push-out), grabs and manual reload gestures
+    for (const h of hands) { if (G.desktop || h.ctrl.connected) updateHand(h, dt, t); else h.dot.visible = false; }
+    rig.post(dt, t, playing);  // reload timers, moving parts, barrel heat, hands and arms
     updateMenu();
     if (active && !G.paused) { updateGame(dt, t); updateProjectiles(dt, t); updateZombies(dt, t); updateDrops(dt, t); updateStations(dt, t); }
     fx.update(dt);
@@ -1060,13 +1035,13 @@ function lightHand() {
   for (const h of hands) if (h.ctrl && h.ctrl.connected && h.ctrl.handedness === 'right') main = h;
   if (!main) for (const h of hands) if (G.desktop || (h.ctrl && h.ctrl.connected)) { main = h; break; }
   if (!main) return null;
-  const it = G.inv[main.slot];
-  if (it && WEAPONS[it.wi].kind === 'melee') for (const h of hands) { if (h === main || !h.gun || !(G.desktop || h.ctrl.connected)) continue; const q = G.inv[h.slot]; if (q && WEAPONS[q.wi].kind !== 'melee') return h; }
+  const it = main.slot >= 0 ? G.inv[main.slot] : null;
+  if (!it || WEAPONS[it.wi].kind === 'melee') for (const h of hands) { if (h === main || !h.gun || !(G.desktop || h.ctrl.connected)) continue; const q = h.slot >= 0 && G.inv[h.slot]; if (q && WEAPONS[q.wi].kind !== 'melee') return h; }
   return main;
 }
 function updateLighting(dt) {
-  const h = lightHand(), on = !!(h && h.gun && settings.flashlight && G.inv[h.slot]);
-  if (h && h.gun) { h.aim.updateWorldMatrix(true, false); aimVectors(h); mood.setFlashlight(muzzle, aimDir, on); }
+  const h = lightHand(), q = h && h.slot >= 0 ? G.inv[h.slot] : null, gun = !!(q && h.gun && WEAPONS[q.wi].kind !== 'melee'), on = gun && settings.flashlight;
+  if (gun) { aimVectors(h); mood.setFlashlight(muzzle, aimDir, on); }
   else mood.setFlashlight(headPos, headDir, false);
   fx.setSpot(muzzle.x, muzzle.y, muzzle.z, aimDir.x, aimDir.y, aimDir.z, MOOD.flashlightAngle, MOOD.flashlightPenumbra, 1, 0.93, 0.8, on ? MOOD.flashlightFx : 0, MOOD.flashlightFxRange);
   const amb = MOOD.fxAmbient + (MOOD.fxAmbientDark - MOOD.fxAmbient) * Math.min(1, mood.blackout / MOOD.blackoutMax) + mood.point.intensity * MOOD.fxFlashGain;
@@ -1091,25 +1066,26 @@ function updatePerfHud(t) {
 const overlay = document.getElementById('overlay'), statusEl = document.getElementById('status');
 // The page <select>s and the in-headset menu both write the persisted settings; the page follows any change.
 const sel = (id) => document.getElementById(id);
-const selDiff = sel('opt-diff'), selDot = sel('opt-dot'), selQuality = sel('opt-quality'), selBlack = sel('opt-blackout'), selLight = sel('opt-flashlight'), selFlash = sel('opt-flash'), selHud = sel('opt-perfhud'), selVol = sel('opt-volume');
+const selDiff = sel('opt-diff'), selDot = sel('opt-dot'), selQuality = sel('opt-quality'), selBlack = sel('opt-blackout'), selLight = sel('opt-flashlight'), selFlash = sel('opt-flash'), selHud = sel('opt-perfhud'), selVol = sel('opt-volume'), selReload = sel('opt-reload'), selWeight = sel('opt-weight'), selArms = sel('opt-arms');
 function syncPage() {
   selDiff.value = settings.difficulty; selDot.value = settings.aimDot ? 'on' : 'off'; if (selQuality) selQuality.value = settings.quality;
   if (selBlack) selBlack.value = String(nearest(BLACKOUT_VALUES, settings.blackout)); if (selLight) selLight.value = settings.flashlight ? 'on' : 'off';
   if (selFlash) selFlash.value = String(nearest(MOOD.flashPresets, settings.flash)); if (selHud) selHud.value = settings.perfHud ? 'on' : 'off';
   if (selVol) selVol.value = String(nearest(MOOD.volumeSteps, settings.volume));
+  if (selReload) selReload.value = settings.reload; if (selWeight) selWeight.value = settings.weight; if (selArms) selArms.value = settings.arms;
 }
 function readOptions() {
   settings.set('difficulty', selDiff.value); settings.set('aimDot', selDot.value); if (selQuality) settings.set('quality', selQuality.value); opt.depth = sel('opt-depth').value === 'on';
   if (selBlack) settings.set('blackout', BLACKOUT_VALUES[+selBlack.value]); if (selLight) settings.set('flashlight', selLight.value); if (selFlash) settings.set('flash', MOOD.flashPresets[+selFlash.value]);
   if (selHud) settings.set('perfHud', selHud.value); if (selVol) settings.set('volume', MOOD.volumeSteps[+selVol.value]);
+  if (selReload) settings.set('reload', selReload.value); if (selWeight) settings.set('weight', selWeight.value); if (selArms) settings.set('arms', selArms.value);
 }
-for (const e of [selDiff, selDot, selQuality, selBlack, selLight, selFlash, selHud, selVol]) if (e) e.addEventListener('change', readOptions);
+for (const e of [selDiff, selDot, selQuality, selBlack, selLight, selFlash, selHud, selVol, selReload, selWeight, selArms]) if (e) e.addEventListener('change', readOptions);
 ctx.on('settingsChanged', syncPage); syncPage();
-function disposeGun(m) { m.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); m.userData.glowMat.dispose(); } // its other materials are shared by every gun
 function clearHands() {
   stopAllLoops();
   for (const h of hands) {
-    h.models.forEach((m) => { m.removeFromParent(); disposeGun(m); }); h.models.clear();
+    rig.release(h); rig.disposeHand(h); // gun models (their geometry is cached by weapon/models.js), spare magazines
     disposeTree(h.root); disposeTree(h.dot); disposeTree(h.laser);
     h.root.removeFromParent(); h.dot.removeFromParent(); h.laser.removeFromParent(); if (!h.ctrl) h.aim.removeFromParent();
   }
@@ -1177,4 +1153,4 @@ function spawnVariant(variant, typeName = 'walker', pos = null) {
 function dismember(zIndex, bone) { return zs.dismember(zombies[zIndex], bone); }
 // `horde` keeps the old test surface (pose / commit); the skinned renderer is zs.horde
 const hordeCompat = { pose(z) { if (z.state !== 'dead') zs.poseNow(z); }, commit() {}, get skinned() { return zs.horde; } };
-window.__z = { mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook
+window.__z = { mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, rig, ballistics, refill, holster, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook
