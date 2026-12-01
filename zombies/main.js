@@ -2,9 +2,10 @@
 // The dead come through the real doors and windows of your room; points buy guns, perks and upgrades off your walls.
 import * as THREE from 'three';
 import { makeRenderer, fitToWindow, xrSupport, startXR, Controllers, UIPanel, makePanel, roundRect, clamp } from '../lib/xrkit.js?v=3';
-import { WEAPONS, WI, WALL_ORDER, CRATE_PRICE, BENCH_PRICES, BENCH_MULT, AMMO_PRICE_FRAC, PERKS, POWERUPS, DROPS, POINTS, ZTYPES, HIT_ZONES, DIFFICULTY, FIRE, MOOD, FX_GAME, AUDIO_GAME, roundSpec, pickType } from './data.js?v=3';
+import { WEAPONS, WI, WALL_ORDER, CRATE_PRICE, BENCH_PRICES, BENCH_MULT, AMMO_PRICE_FRAC, PERKS, POWERUPS, DROPS, POINTS, DIFFICULTY, FIRE, ZOMBIE_AI, MOOD, FX_GAME, AUDIO_GAME, roundSpec, pickType } from './data.js?v=3';
 import { parseRoom, fallbackRoom, virtualOpenings, layoutSlots, wallPanels } from './room.js?v=3';
-import { TEX, FOG, portalMaterial, Horde, buildGun, bakeModel, merge, setGunQuality } from './gfx.js?v=3';
+import { TEX, FOG, portalMaterial, buildGun, bakeModel, merge, setGunQuality } from './gfx.js?v=3';
+import { createZombies } from './zombie/ai.js?v=3';
 import { ctx } from './core/ctx.js?v=3';
 import { settings } from './core/settings.js?v=3';
 import { initQuality, setTier, prepareSession, attachSession, qualityFrame, perf } from './core/quality.js?v=3';
@@ -14,7 +15,7 @@ import { textures } from './render/textures.js?v=3';
 import { createFx } from './fx/index.js?v=3';
 import { AudioEngine, createCompatSfx } from './core/audio.js?v=3';
 
-const MAXZ = 32, LANE = 9, PLANK_HP = 3;
+const MAXZ = 32, PLANK_HP = 3;
 const params = new URLSearchParams(location.search);
 // Page options. difficulty and dot are views of the persisted settings (kept for older callers): game code reads `settings`.
 const opt = { depth: false, bot: params.has('bot'), get difficulty() { return settings.difficulty; }, set difficulty(v) { settings.set('difficulty', v); }, get dot() { return settings.aimDot; }, set dot(v) { settings.set('aimDot', v); } };
@@ -41,7 +42,7 @@ const headPos = V(), headDir = V();
 // The functions are declarations further down this file (hoisted), registered here so other modules can call them.
 const time = ctx.time;
 Object.assign(ctx, { THREE, renderer, scene, camera, controllers, opt, headPos, headDir });
-Object.assign(ctx.fn, { hurtZombie, killZombie, explode, hurtPlayer, award, wallHit, rayZombies, say, giveWeapon, equip, interact, repairPlank, repairAll, newGame, gameOver, clearField });
+Object.assign(ctx.fn, { hurtZombie, killZombie, explode, hurtPlayer, award, wallHit, rayZombies, say, giveWeapon, equip, interact, repairPlank, repairAll, newGame, gameOver, clearField, maybeDrop, hitPlank, fuseTick });
 initQuality(renderer);
 
 // ---- lighting: a FIXED rig created once (changing the light count recompiles every lit material).
@@ -73,14 +74,13 @@ const previewEnv = new THREE.Group(); scene.add(previewEnv);
 { const pf = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2).translate(0, -0.01, 0), new THREE.MeshBasicMaterial({ color: 0x4a4640, depthWrite: false, toneMapped: false })); pf.renderOrder = RENDER_ORDER.PREVIEW_BACKDROP; previewEnv.add(pf); }
 const PREVIEW_BG = new THREE.Color(0x6b6862);
 
-// zombies (the instanced rigid horde stays until the zombie system replaces it) and pooled effects
-const horde = new Horde(scene, MAXZ);
-for (const m of horde.all) if (m !== horde.shadow && m !== horde.eyes) { m.receiveShadow = true; }
+// zombies (zombie/ai.js: skinned GPU horde, procedural animation, damage, ragdolls, gibs) and pooled effects.
+// Yard fog on the bodies matches the portal's fog colour (the portal lifts its output by 1.6 before the grade).
+const zs = createZombies({ scene, maxZombies: MAXZ, fogColor: new THREE.Color().copy(FOG).multiplyScalar(1.6) });
 const fx = createFx(scene, ctx.quality, { onSound: fxSound }); ctx.fx = fx; fx.setFloor(0);
 const imp = fx.impacts, glow = fx.glow, smoke = fx.solid;
-function applyCasters() { const on = !!ctx.quality.shadows; for (const m of horde.all) if (m !== horde.shadow && m !== horde.eyes) m.castShadow = on; horde.shadow.visible = true; }
-applyCasters(); applyEnvironment(); applyMoodQuality();
-ctx.on('qualityChanged', () => { fx.setQuality(ctx.quality); audio.setQuality(ctx.quality); applyMoodQuality(); applyCasters(); setGunQuality(ctx.quality); });
+applyEnvironment(); applyMoodQuality();
+ctx.on('qualityChanged', () => { fx.setQuality(ctx.quality); audio.setQuality(ctx.quality); applyMoodQuality(); setGunQuality(ctx.quality); });
 ctx.on('settingsChanged', (key) => {
   if (key === 'blackout') mood.setBlackout(settings.blackout, 0.6);
   if (key === 'volume') audio.setVolume(settings.volume);
@@ -146,6 +146,10 @@ function buildRoom(walls, openings, info) {
     R.walls.push({ c, n, right, w: w.w, h: H, open: [] }); R.ceil = Math.max(R.ceil, H);
   });
   if (!R.walls.length) R.ceil = 2.7;
+  { // depth-only floor: corpses sinking away and anything below the real floor stay hidden (like the wall occluders)
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const w of walls) { x0 = Math.min(x0, w.cx); x1 = Math.max(x1, w.cx); z0 = Math.min(z0, w.cz); z1 = Math.max(z1, w.cz); }
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), occluderMat); fl.position.set(walls.length ? (x0 + x1) / 2 : 0, -0.002, walls.length ? (z0 + z1) / 2 : 0); fl.renderOrder = -10; fl.frustumCulled = false; room.add(fl);
+  }
   for (const o of openings) {
     const wall = R.walls[o.wall], pos = V().copy(wall.c).addScaledVector(wall.right, o.u), g = new THREE.Group(); basis(g, wall.right, wall.n, pos.x, 0, pos.z); room.add(g);
     const portal = new THREE.Mesh(new THREE.PlaneGeometry(o.w, o.h), portalMaterial(pos, wall.right, wall.n)); portal.position.set(0, o.y0 + o.h / 2, -0.004); portal.renderOrder = RENDER_ORDER.PORTAL; g.add(portal);
@@ -161,11 +165,12 @@ function buildRoom(walls, openings, info) {
     }
     const n = clamp(Math.round(o.h / 0.36), 2, 6), planks = [];
     for (let i = 0; i < n; i++) {
-      const p = new THREE.Mesh(grainUV(new THREE.BoxGeometry(o.w + 0.3, 0.155, 0.034), 0, 1 / 1.08, i % 4, 0.0775), woodMat); p.position.set((Math.random() - 0.5) * 0.06, o.y0 + (i + 0.5) * (o.h / n), 0.07 + (i % 2) * 0.012); p.rotation.z = (Math.random() - 0.5) * 0.2;
+      // boards are nailed across the OUTSIDE of the frame (behind the wall plane): the dead tear them off from the yard
+      const p = new THREE.Mesh(grainUV(new THREE.BoxGeometry(o.w + 0.3, 0.155, 0.034), 0, 1 / 1.08, i % 4, 0.0775), woodMat); p.position.set((Math.random() - 0.5) * 0.06, o.y0 + (i + 0.5) * (o.h / n), -0.045 - (i % 2) * 0.012); p.rotation.z = (Math.random() - 0.5) * 0.2;
       p.castShadow = true; p.receiveShadow = true;
-      p.userData.home = p.position.clone(); p.userData.rz = p.rotation.z; g.add(p); planks.push({ mesh: p, hp: PLANK_HP });
+      p.userData.home = p.position.clone(); p.userData.rz = p.rotation.z; g.add(p); planks.push({ mesh: p, hp: PLANK_HP, pull: 0, jolt: 0 });
     }
-    const op = { pos, n: wall.n, right: wall.right, w: o.w, h: o.h, y0: o.y0, kind: o.kind, real: o.real, planks, group: g, u: o.u, wall, shards, frameW: F };
+    const op = { pos, n: wall.n, right: wall.right, w: o.w, h: o.h, y0: o.y0, kind: o.kind, real: o.real, planks, group: g, u: o.u, wall, shards, frameW: F, climber: null };
     R.openings.push(op); wall.open.push(op);
   }
   buildStations(layoutSlots(walls, openings, WALL_ORDER.length));
@@ -281,85 +286,14 @@ function drawStation(st) {
 // =====================================================================================
 // Zombies
 // =====================================================================================
-const zombies = ctx.zombies;
-for (let i = 0; i < MAXZ; i++) zombies.push({ i, state: 'dead', pos: V(), head: V(), chestA: V(), chestB: V(), skin: new THREE.Color(), shirt: new THREE.Color(), pants: new THREE.Color() });
-let aliveCount = 0;
+const zombies = ctx.zombies; // filled by zombie/ai.js (one record per pool slot)
 const alive = (z) => z.state !== 'dead' && z.state !== 'dying';
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
-
-function spawnZombie(typeName, op, hpMul) {
-  const z = zombies.find((q) => q.state === 'dead'); if (!z) return null;
-  const T = ZTYPES[typeName], D = DIFFICULTY[settings.difficulty], poses = [1.45, 1.45, 1.0, 0.35];
-  Object.assign(z, {
-    state: 'approach', type: T, typeName, op, hp: T.hp * hpMul, speed: T.speed * D.speed * (0.88 + Math.random() * 0.24), runner: typeName === 'runner',
-    lat: (Math.random() - 0.5) * Math.max(0.1, op.w - 0.5), depth: LANE - Math.random() * 1.5, yaw: 0, climb: 0, moving: 1,
-    phase: Math.random() * 6, atk: 0.4 + Math.random() * 0.5, flash: 0, flinch: 0, slow: 0, burn: 0, chill: 0, frozen: 0, fuse: 0, fuseDmg: 0, meleeCd: 0, dieT: 0, dieDir: -1, swing: 0, fog: 0.85,
-    scale: T.scale * (0.94 + Math.random() * 0.12), tilt: (Math.random() - 0.5) * 0.7, armL: pick(poses), armR: pick(poses), limp: Math.random() < 0.3, headless: false, lastHand: null,
-  });
-  if (Math.random() < 0.12) z[Math.random() < 0.5 ? 'armL' : 'armR'] = -99; // some arrive already missing an arm
-  z.skin.set(T.skin).offsetHSL((Math.random() - 0.5) * 0.04, 0, (Math.random() - 0.5) * 0.08); z.shirt.set(pick(T.shirt)); z.pants.set(pick(T.pants));
-  // pose it now: it is hittable this very frame and must not carry the previous owner's hit zones
-  z.pos.set(op.pos.x + op.right.x * z.lat - op.n.x * z.depth, 0, op.pos.z + op.right.z * z.lat - op.n.z * z.depth); z.yaw = Math.atan2(op.n.x, op.n.z); horde.pose(z);
-  aliveCount++; return z;
-}
-
-function updateZombies(dt, t) {
-  const D = DIFFICULTY[settings.difficulty];
-  for (const z of zombies) {
-    if (z.state === 'dead') continue;
-    const T = z.type; z.moving = 0;
-    z.flash = Math.max(0, z.flash - dt * 6); z.flinch *= Math.max(0, 1 - dt * 7); z.slow = Math.max(0, z.slow - dt); z.meleeCd = Math.max(0, z.meleeCd - dt); z.swing = Math.max(0, z.swing - dt * 3.2);
-    if (alive(z)) {
-      if (z.burn > 0) { z.burn -= dt; hurtZombie(z, 26 * dt, { silent: true }); if (Math.random() < dt * 16) glow.emit(z.chestB.x + (Math.random() - 0.5) * 0.3, z.chestB.y - 0.5 + Math.random() * 0.8, z.chestB.z + (Math.random() - 0.5) * 0.3, 0, 1, 0, 2.2, 0.9, 0.2, 0.4, -0.5); if (Math.random() < dt * 3) fx.embers(z.chestB.x, z.chestB.y - 0.3, z.chestB.z, 0.25, 2); }
-      if (z.frozen > 0) z.frozen -= dt; else z.chill = Math.max(0, z.chill - dt * 0.25);
-      if (z.fuse > 0) { const before = z.fuse; z.fuse -= dt; if (Math.floor(before * 5) !== Math.floor(z.fuse * 5)) sfx.tone(1800, 0.03, { gain: 0.25, pos: z.chestB }); if (z.fuse <= 0) explode(z.chestB, 2.0, z.fuseDmg, 0xffa040, z.lastHand); }
-    }
-    if (alive(z)) {
-      const stopped = z.frozen > 0, spd = stopped ? 0 : z.speed * (z.slow > 0 ? 0.3 : 1) * (1 - z.chill * 0.6), op = z.op;
-      if (z.state === 'approach' || z.state === 'bash' || z.state === 'enter') {
-        const planksLeft = op.planks.some((p) => p.hp > 0);
-        if (z.state === 'approach') {
-          let blocked = false;
-          for (const o of zombies) { if (o !== z && o.op === op && (o.state === 'approach' || o.state === 'bash') && o.depth < z.depth && z.depth - o.depth < 0.6 && Math.abs(o.lat - z.lat) < 0.45) { blocked = true; break; } }
-          if (!blocked && spd > 0) { z.depth -= spd * dt; z.moving = 1; }
-          if (z.depth <= 0.55) { z.depth = 0.55; z.state = planksLeft ? 'bash' : 'enter'; }
-        } else if (z.state === 'bash') {
-          if (!planksLeft) z.state = 'enter';
-          else if (!stopped && (z.atk -= dt) <= 0) { z.atk = 0.9 + Math.random() * 0.35; z.swing = 1; hitPlank(op, pick(op.planks.filter((p) => p.hp > 0)), T.plank); }
-        } else {
-          z.depth -= Math.max(0.5, spd) * dt * (op.y0 > 0 ? 0.7 : 1) * (stopped ? 0 : 1); z.lat *= 1 - Math.min(1, dt * 3); z.moving = 1;
-          z.climb = op.y0 > 0 && !T.crawl ? op.y0 * clamp(1 - Math.abs(z.depth) / 0.55, 0, 1) : 0;
-          if (z.depth <= -0.55) { z.state = 'hunt'; z.climb = 0; }
-        }
-        z.pos.set(op.pos.x + op.right.x * z.lat - op.n.x * z.depth, 0, op.pos.z + op.right.z * z.lat - op.n.z * z.depth);
-        z.yaw = Math.atan2(op.n.x, op.n.z); z.fog = clamp((z.depth - 1) / (LANE - 1), 0, 0.88);
-      } else { // hunt
-        const dx = headPos.x - z.pos.x, dz = headPos.z - z.pos.z, dist = Math.hypot(dx, dz) || 1e-3, reach = T.crawl ? 1.85 : 0.95 * z.scale + 0.1;
-        if (dist > reach) { z.pos.x += (dx / dist) * spd * dt; z.pos.z += (dz / dist) * spd * dt; z.moving = spd > 0 ? 1 : 0; }
-        else if (!stopped && (z.atk -= dt) <= 0) { z.atk = 1.1; z.swing = 1; audio.vocal(z.typeName, 'attack', z.head.x, z.head.y, z.head.z); hurtPlayer(T.dmg * D.dmg, z.pos); }
-        let dy = Math.atan2(dx, dz) - z.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); if (!stopped) z.yaw += dy * Math.min(1, dt * 6); z.fog = 0;
-      }
-      if (!stopped) z.phase += dt * (z.moving ? spd * 4.4 + 1.2 : 1.4);
-    } else { // dying
-      z.dieT += dt;
-      if (z.headless && z.dieT < 0.7) imp.bleed(z.chestB.x, z.chestB.y + 0.12, z.chestB.z, 3, dt);
-      if (z.dieT > 0.45 && !z.splat && z.state === 'dying' && z.fog < 0.2) { z.splat = true; imp.pool((z.head.x + z.pos.x) / 2, 0, (z.head.z + z.pos.z) / 2, 0.5 + Math.random() * 0.35); }
-      if (z.dieT > 4.5) { z.state = 'dead'; horde.hide(z.i); continue; }
-    }
-    horde.pose(z);
-  }
-  for (let i = 0; i < MAXZ; i++) { // keep hunters from stacking up
-    const a = zombies[i]; if (a.state !== 'hunt') continue;
-    for (let j = i + 1; j < MAXZ; j++) {
-      const b = zombies[j]; if (b.state !== 'hunt') continue;
-      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d2 = dx * dx + dz * dz, min = 0.55;
-      if (d2 < min * min && d2 > 1e-6) { const d = Math.sqrt(d2), p = (min - d) / d * 0.5; a.pos.x -= dx * p; a.pos.z -= dz * p; b.pos.x += dx * p; b.pos.z += dz * p; }
-    }
-  }
-  horde.commit();
-}
+// The zombie system owns spawning, AI, animation, hit zones, damage, deaths and creature audio (zombie/ai.js).
+function spawnZombie(typeName, op, hpMul, variant) { return zs.spawn(typeName, op, hpMul, variant); }
+function updateZombies(dt) { zs.update(dt); }
 function hitPlank(op, p, amount) {
-  p.hp -= amount; p.mesh.rotation.z += (Math.random() - 0.5) * 0.3; p.mesh.position.z = p.mesh.userData.home.z + 0.02;
+  p.hp -= amount; p.mesh.rotation.z += (Math.random() - 0.5) * 0.3; p.jolt = 0.025; p.mesh.position.z = p.mesh.userData.home.z - 0.025;
   _a.copy(p.mesh.position).applyMatrix4(op.group.matrix);
   if (p.hp <= 0) {
     p.mesh.visible = false; audio.play('barricade.break', _a.x, _a.y, _a.z);
@@ -368,33 +302,11 @@ function hitPlank(op, p, amount) {
     imp.impact('wood', _a.x, _a.y, _a.z, op.n.x, 0, op.n.z, -op.n.x, 0, -op.n.z, 2);
   } else { audio.play(Math.random() < 0.5 ? 'barricade.thump' : 'barricade.crack', _a.x, _a.y, _a.z); imp.impact('wood', _a.x, _a.y, _a.z, op.n.x, 0, op.n.z, -op.n.x, 0, -op.n.z, 0.6); }
 }
-function repairPlank(p) { p.hp = PLANK_HP; p.mesh.visible = true; p.mesh.position.copy(p.mesh.userData.home); p.mesh.rotation.z = p.mesh.userData.rz; }
+function repairPlank(p) { p.hp = PLANK_HP; p.pull = 0; p.jolt = 0; p.mesh.visible = true; p.mesh.position.copy(p.mesh.userData.home); p.mesh.rotation.z = p.mesh.userData.rz; }
 function repairAll() { for (const op of R.openings) op.planks.forEach(repairPlank); }
 
-// Ray vs horde. Returns hits sorted by distance: [{z, t, head}]
-function raySeg(o, d, a, b) {
-  const vx = b.x - a.x, vy = b.y - a.y, vz = b.z - a.z, wx = o.x - a.x, wy = o.y - a.y, wz = o.z - a.z;
-  const B = d.x * vx + d.y * vy + d.z * vz, C = vx * vx + vy * vy + vz * vz, Dd = d.x * wx + d.y * wy + d.z * wz, E = vx * wx + vy * wy + vz * wz, den = C - B * B;
-  let t = den < 1e-8 ? 0 : clamp((E - B * Dd) / den, 0, 1), s = B * t - Dd;
-  if (s < 0) { s = 0; t = clamp(E / C, 0, 1); }
-  const px = wx + d.x * s - vx * t, py = wy + d.y * s - vy * t, pz = wz + d.z * s - vz * t;
-  return [px * px + py * py + pz * pz, s];
-}
-const hitsBuf = [];
-function rayZombies(o, d, range, fat = 0) {
-  hitsBuf.length = 0;
-  for (const z of zombies) {
-    if (!alive(z)) continue;
-    const s = z.scale, hr = 0.16 * s + fat, br = 0.24 * s * Math.max(1, z.type.wide * 0.8) + fat;
-    _e.copy(z.head).sub(o); const tca = _e.dot(d), d2 = _e.lengthSq() - tca * tca;
-    let best = null;
-    if (!z.headless && tca > 0 && d2 < hr * hr) { const t = tca - Math.sqrt(hr * hr - d2); if (t < range) best = { z, t, head: true }; }
-    const [bd2, bt] = raySeg(o, d, z.chestA, z.chestB);
-    if (bd2 < br * br) { const t = bt - Math.sqrt(br * br - bd2); if (t > 0 && t < range && (!best || t < best.t - 0.05)) best = { z, t, head: false }; }
-    if (best) hitsBuf.push(best);
-  }
-  return hitsBuf.sort((p, q) => p.t - q.t);
-}
+// Ray vs the horde's skeleton hit zones: a reused array of reused { z, t, head, zone, bone, px, py, pz }, sorted by t.
+function rayZombies(o, d, range, fat = 0) { return zs.ray(o, d, range, fat); }
 const pointSegDist = (a, b, p) => { _d.copy(b).sub(a); const t = clamp(_e.copy(p).sub(a).dot(_d) / Math.max(1e-6, _d.lengthSq()), 0, 1); return _e.copy(a).addScaledVector(_d, t).distanceTo(p); };
 
 // =====================================================================================
@@ -406,44 +318,11 @@ try { G.best = +localStorage.getItem('breach-night-best-round') || 0; } catch { 
 const hands = ctx.hands;
 function award(n, at) { const v = n * (G.double > time.game ? 2 : 1); G.points += v; G.earned += v; if (at) popup(`+${v}`, at); }
 
-// opts: {head, point, dir, silent, hand, melee, noPoints, nuke}
-function hurtZombie(z, amount, o = {}) {
-  if (!alive(z)) return;
-  if (z.frozen > 0) amount *= 4;
-  if (G.insta > time.game && !o.silent) amount = 1e6;
-  z.hp -= amount; if (o.hand) z.lastHand = o.hand;
-  if (!o.silent) {
-    z.flash = 1; z.flinch = (Math.random() < 0.5 ? -1 : 1) * 0.6; z.slow = Math.max(z.slow, 0.2);
-    if (o.point) fleshHit(o.point, o.dir, amount, o.head, z);
-    if (z.hp > 0 && !o.noPoints) award(POINTS.hit);
-  }
-  if (z.hp <= 0) killZombie(z, o);
-}
-// Blood where a hit lands, and a spray on any wall close behind it (the bullet carries blood with it).
-const _fd = V(), _fp = V();
-function fleshHit(p, dir, amount, head, z) {
-  if (dir) _fd.copy(dir); else _fd.copy(p).sub(headPos).normalize();
-  const power = clamp(amount / FX_GAME.fleshPowerDiv, 0.4, 3) * (head ? 1.4 : 1);
-  imp.impact('flesh', p.x, p.y, p.z, -_fd.x, -_fd.y, -_fd.z, _fd.x, _fd.y, _fd.z, power);
-  audio.impact(head ? 'headshot' : 'flesh', p.x, p.y, p.z, { gain: AUDIO_GAME.impactGain });
-  if (z && z.fog < 0.2 && Math.random() < FX_GAME.wallSprayChance) {
-    _fp.copy(p); const t = wallHit(_fp, _fd, FX_GAME.wallSprayReach);
-    if (t < Infinity) imp.wallSpray(R.hit.p.x, R.hit.p.y, R.hit.p.z, R.hit.n.x, R.hit.n.y, R.hit.n.z, _fd.x, _fd.y, _fd.z, 0);
-  }
-}
-function killZombie(z, o = {}) {
-  const frozen = z.frozen > 0;
-  z.state = 'dying'; z.dieT = 0; z.splat = false; z.dieDir = Math.random() < 0.7 ? -1 : 1; aliveCount--; G.kills++; if (o.head) { G.heads++; z.headless = true; }
-  if (!o.noPoints) award(o.melee ? POINTS.melee : o.head ? POINTS.head : POINTS.kill, z.head);
-  audio.vocal(z.typeName, 'death', z.head.x, z.head.y, z.head.z);
-  if (o.head) { imp.bloodSpray(z.head.x, z.head.y + 0.05, z.head.z, 0, 1, 0, 2.5); audio.impact('gore', z.head.x, z.head.y, z.head.z); }
-  if (frozen) { glow.burst(z.chestB, 30, 3.5, 0.6, 0.9, 1, 0.7, 6, 1); for (let i = 0; i < 4; i++) fx.debris.spawn('glass', z.chestB.x, z.chestB.y, z.chestB.z, (Math.random() - 0.5) * 3, Math.random() * 2, (Math.random() - 0.5) * 3, 2.5); audio.impact('metal', z.chestB.x, z.chestB.y, z.chestB.z, { pitch: 1.7, gain: 0.6 }); z.dieT = 4.2; }
-  if (!o.nuke) { // a nuke just clears the field: no bloater chain reactions, no drop rolls
-    if (z.type.boom) { const p = explode(z.chestB, 1.9, 280, 0xb6ff3a, null); if (p.distanceTo(headPos) < 1.9) hurtPlayer(16 * DIFFICULTY[settings.difficulty].dmg, p); }
-    maybeDrop(z);
-  }
-  ctx.emit('zombieKilled', z, o);
-}
+// Damage entry points (zombie/ai.js): opts { head, zone, bone, point, dir, power, kind, scaled, blast, radius, hand, melee,
+// silent, noPoints, nuke }. Bullet hits pass the raw damage with the ray's zone: the zone multiplier (HIT_ZONES) is applied there.
+function hurtZombie(z, amount, o = {}) { zs.hurt(z, amount, o); }
+function killZombie(z, o = {}) { if (alive(z)) zs.kill(z, o); }
+function fuseTick(p) { sfx.tone(1800, 0.03, { gain: 0.25, pos: p }); }
 // Explosions: fx fireball + sparks + smoke + scorch, a flash on the real room, damage. `nrm` = surface normal (optional).
 const boomStack = Array.from({ length: 8 }, V), _boomN = V(); let boomDepth = 0; // explosions chain (bloaters): one scratch vector per depth
 function explode(at, radius, dmg, color = 0xffa040, hand = null, nrm = null) {
@@ -452,7 +331,7 @@ function explode(at, radius, dmg, color = 0xffa040, hand = null, nrm = null) {
   const E = MOOD.explosionFlash; mood.addFlash(p, color, E.intensity * settings.flash, E.life, Math.max(E.radiusMin, radius * E.radiusMul));
   audio.play('gun.explosion', p.x, p.y, p.z);
   for (const h of hands) rumble(h, 0.9, 120);
-  for (const z of zombies) { if (!alive(z)) continue; const d = z.chestB.distanceTo(p); if (d < radius) hurtZombie(z, dmg * (1 - 0.7 * d / radius), { hand, silent: false }); }
+  for (const z of zombies) { if (!alive(z)) continue; const d = z.chestB.distanceTo(p); if (d < radius) { const dm = dmg * (1 - 0.7 * d / radius); hurtZombie(z, dm, { hand, kind: 'explosive', blast: p, radius, power: Math.min(3, dm / ZOMBIE_AI.blastPowerDiv + 0.4) }); } }
   boomDepth--; return p;
 }
 
@@ -507,11 +386,15 @@ const vignette = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.Mes
   gr.addColorStop(0, 'rgba(160,0,0,0)'); gr.addColorStop(1, 'rgba(190,0,0,1)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c);
 })() }));
 vignette.position.z = -0.3; vignette.renderOrder = 50; camera.add(vignette);
+const _hd = V(), HURT_SND = { gain: 1.2, pitch: 0.7 };
 function hurtPlayer(amount, from) {
   if (G.state !== 'wave' && G.state !== 'intermission') return;
   G.hp -= amount; G.lastHurt = time.game; vignette.material.opacity = 0.9; ctx.emit('playerHurt', amount);
-  audio.impact('flesh', undefined, undefined, undefined, { gain: 1.2, pitch: 0.7 }); sfx.tone(160, 0.2, { slideTo: 70, gain: 0.35, type: 'sawtooth' });
-  for (const h of hands) rumble(h, 1, 150);
+  sfx.tone(160, 0.2, { slideTo: 70, gain: 0.35, type: 'sawtooth' });
+  // direction: the hit lands from the attacker's side (positional thud close to the head, stronger rumble on that hand)
+  let side = 0; if (from) { _hd.set(from.x - headPos.x, 0, from.z - headPos.z); const l = _hd.length(); if (l > 1e-3) { _hd.multiplyScalar(1 / l); side = headDir.z * _hd.x - headDir.x * _hd.z; } audio.impact('flesh', headPos.x + _hd.x * 0.4, headPos.y - 0.2, headPos.z + _hd.z * 0.4, HURT_SND); }
+  else audio.impact('flesh', undefined, undefined, undefined, HURT_SND);
+  for (const h of hands) { const right = h.ctrl ? h.ctrl.handedness === 'right' : true; rumble(h, side === 0 ? 1 : (right === side < 0 ? 1 : 0.45), 150); }
   if (G.hp <= 0) {
     if (G.perks.wind) { // Second Wind: back on your feet with a shockwave
       delete G.perks.wind; G.hp = G.maxHp * 0.5; say('SECOND WIND', 'You are back up — the perk is spent', 3, '#4f9fe0'); explode(_a.copy(headPos).setY(1), 3.2, 900, 0x4f9fe0, null); R.stations.forEach(drawStation);
@@ -643,12 +526,12 @@ function updateProjectiles(dt, t) {
     const done = () => { p.life = 0; p.g.visible = false; };
     if (p.type === 'disc') {
       if (struck) {
-        hurtZombie(struck.z, p.dmg * (struck.head ? 2 : 1), { head: struck.head, point: struck.head ? struck.z.head : struck.z.chestB, dir: _a, hand: p.hand }); p.hit.add(struck.z); audio.impact('metal', pos.x, pos.y, pos.z, { pitch: 1.4, gain: 0.5 });
+        hurtZombie(struck.z, p.dmg * (struck.head ? 2 : 1), { head: struck.head, zone: struck.zone, bone: struck.bone, scaled: true, point: _b.set(struck.px, struck.py, struck.pz), dir: _a, power: 1.8, hand: p.hand }); p.hit.add(struck.z); audio.impact('metal', pos.x, pos.y, pos.z, { pitch: 1.4, gain: 0.5 });
         let next = null, nd = 5.5; for (const z of zombies) { if (!alive(z) || p.hit.has(z)) continue; const d = z.chestB.distanceTo(pos); if (d < nd) { nd = d; next = z; } }
         if (next && p.bounces-- > 0) { p.v.copy(next.chestB).sub(pos).normalize().multiplyScalar(p.w.speed); p.life = 2; } else done();
       } else if (impact || p.life <= 0) { if (surfN) imp.impact('metal', pos.x, pos.y, pos.z, surfN.x, surfN.y, surfN.z, _a.x, _a.y, _a.z, 1.5); else glow.burst(pos, 8, 2, 1, 0.6, 0.2, 0.3, 4); done(); }
     } else if (p.type === 'bolt') {
-      if (struck) { hurtZombie(struck.z, (p.w.impact || 60) * BENCH_MULT[p.it.tier], { point: pos, dir: _a, hand: p.hand }); if (alive(struck.z)) { struck.z.fuse = 0.9; struck.z.fuseDmg = p.dmg; struck.z.lastHand = p.hand; } else explode(pos, p.w.radius, p.dmg, 0xffa040, p.hand); done(); }
+      if (struck) { hurtZombie(struck.z, (p.w.impact || 60) * BENCH_MULT[p.it.tier], { zone: struck.zone, bone: struck.bone, scaled: true, point: _b.set(struck.px, struck.py, struck.pz), dir: _a, power: 1.2, hand: p.hand }); if (alive(struck.z)) { struck.z.fuse = 0.9; struck.z.fuseDmg = p.dmg; struck.z.lastHand = p.hand; } else explode(pos, p.w.radius, p.dmg, 0xffa040, p.hand); done(); }
       else if (impact || p.life <= 0) { explode(pos, p.w.radius, p.dmg, 0xffa040, p.hand, surfN); done(); }
     } else if (p.type === 'orb') {
       if (struck || impact || p.life <= 0) { p.life = 9; p.hole = 3.2; pos.y = Math.max(pos.y, 0.9); p.v.set(0, 0, 0); sfx.tone(60, 3.2, { slideTo: 200, gain: 0.5, type: 'sawtooth', pos }); }
@@ -720,12 +603,12 @@ function fireWeapon(h, it, w) {
     let cur = hits[0].z, from = _c.copy(muzzle), d = dmg; const seen = chainSeen; seen.clear();
     for (let i = 0; i <= w.chain && cur; i++) {
       seen.add(cur); fx.segs.bolt(from, cur.chestB, w.glow, 0.035, 0.16); fx.segs.bolt(from, cur.chestB, 0xffffff, 0.012, 0.16, 0.1); glow.burst(cur.chestB, 6, 2, 0.5, 0.8, 1, 0.25, 0);
-      const at = _g.copy(cur.chestB); hurtZombie(cur, d, { point: at, hand: h }); cur.slow = 1.2; d *= 0.85; from = _d.copy(at);
+      const at = _g.copy(cur.chestB); hurtZombie(cur, d, { point: at, dir: _e.copy(at).sub(from).normalize(), zone: 1, bone: 2, scaled: true, power: 0.8, hand: h }); cur.slow = 1.2; d *= 0.85; from = _d.copy(at);
       let next = null, nd = 4.5; for (const z of zombies) { if (!alive(z) || seen.has(z)) continue; const q = z.chestB.distanceTo(at); if (q < nd) { nd = q; next = z; } } cur = next;
     }
     return;
   }
-  const pierce = w.pierce || 0;
+  const pierce = w.pierce || 0, shotPower = Math.min(3, Math.max(0.15, dmg * w.pellets / ZOMBIE_AI.hitPowerDiv)); // the whole shot's punch (shotgun ~2)
   for (let p = 0; p < w.pellets; p++) {
     const a = Math.random() * 6.283, r = Math.tan(w.spread) * Math.sqrt(Math.random());
     _a.copy(aimDir).addScaledVector(aimRight, Math.cos(a) * r).addScaledVector(aimUp, Math.sin(a) * r).normalize();
@@ -734,7 +617,7 @@ function fireWeapon(h, it, w) {
     const hits = rayZombies(muzzle, _a, Math.min(w.range, wt)), n = Math.min(hits.length, 1 + pierce);
     const stopT = hits.length > pierce ? hits[pierce].t : Math.min(wt, w.range);
     const board = rayBoards(muzzle, _a, stopT); // boards and glass do not stop the round yet; a frame does
-    for (let k = 0; k < n; k++) { const hit = hits[k]; if (board === 'frame' && hit.t > _bp.distanceTo(muzzle)) break; _b.copy(muzzle).addScaledVector(_a, hit.t); hurtZombie(hit.z, dmg * (hit.head ? HIT_ZONES.head : 1), { head: hit.head, point: _b, dir: _a, hand: h }); if (w.pin) hit.z.slow = w.pin; }
+    for (let k = 0; k < n; k++) { const hit = hits[k]; if (board === 'frame' && hit.t > _bp.distanceTo(muzzle)) break; _b.set(hit.px, hit.py, hit.pz); HIT_OPTS.head = hit.head; HIT_OPTS.zone = hit.zone; HIT_OPTS.bone = hit.bone; HIT_OPTS.point = _b; HIT_OPTS.dir = _a; HIT_OPTS.power = shotPower; HIT_OPTS.hand = h; hurtZombie(hit.z, dmg, HIT_OPTS); if (w.pin) hit.z.slow = w.pin; }
     const power = Math.max(0.6, dmg / 30) * (w.pellets > 1 ? 0.5 : 1);
     if (board) imp.impact(board === 'frame' ? 'wood' : board, _bp.x, _bp.y, _bp.z, _bn.x, _bn.y, _bn.z, _a.x, _a.y, _a.z, power);
     if (solid && board !== 'frame' && hits.length <= pierce && wt < w.range) imp.impact(stationAt(_wp) ? 'metal' : 'plaster', _wp.x, _wp.y, _wp.z, _wn.x, _wn.y, _wn.z, _a.x, _a.y, _a.z, power);
@@ -742,6 +625,7 @@ function fireWeapon(h, it, w) {
   }
 }
 const chainSeen = new Set();
+const HIT_OPTS = { head: false, zone: -1, bone: -1, point: null, dir: null, power: 0, hand: null, kind: 'bullet' }; // reused bullet-hit options (consumed at once)
 function coneTick(h, it, w, dt, t) {
   aimVectors(h); it.ammo = Math.max(0, it.ammo - w.drain * dt); const cryo = w.cone === 'cryo';
   for (let i = 0; i < 3; i++) { _a.copy(aimDir).addScaledVector(aimRight, (Math.random() - 0.5) * 0.3).addScaledVector(aimUp, (Math.random() - 0.5) * 0.3); const s = 6 + Math.random() * 2; if (cryo) glow.emit(muzzle.x, muzzle.y, muzzle.z, _a.x * s, _a.y * s, _a.z * s, 0.55, 0.85, 1, 0.5 + Math.random() * 0.2, 0.5); else glow.emit(muzzle.x, muzzle.y, muzzle.z, _a.x * s, _a.y * s + 0.4, _a.z * s, 1, 0.5 + Math.random() * 0.35, 0.12, 0.45 + Math.random() * 0.2, -0.6); }
@@ -763,7 +647,7 @@ function beamTick(h, it, w, dt, t) {
   aimVectors(h); it.ammo = Math.max(0, it.ammo - w.drain * dt); h.ramp = Math.min(1, h.ramp + dt / 1.5);
   const wt = wallHit(muzzle, aimDir), hits = rayZombies(muzzle, aimDir, Math.min(w.range, wt)), end = hits.length ? hits[0].t : Math.min(wt, 25);
   _b.copy(muzzle).addScaledVector(aimDir, end); fx.segs.seg(muzzle, _b, w.glow, 0.012 + h.ramp * 0.03, 0.05); fx.segs.seg(muzzle, _b, 0xffffff, 0.006 + h.ramp * 0.008, 0.05);
-  if (hits.length) { const hit = hits[0]; hurtZombie(hit.z, dmgOf(it) * (1 + h.ramp * 2.2) * (hit.head ? 1.6 : 1) * dt, { silent: true, head: hit.head, hand: h }); hit.z.flash = 0.5; glow.burst(_b, 2, 2, 1, 0.4, 0.85, 0.2, 2); if (Math.random() < dt * 4) award(POINTS.hit); }
+  if (hits.length) { const hit = hits[0]; hurtZombie(hit.z, dmgOf(it) * (1 + h.ramp * 2.2) * (hit.head ? 1.6 : 1) * dt, { silent: true, head: hit.head, zone: hit.zone, scaled: true, hand: h }); hit.z.flash = 0.5; glow.burst(_b, 2, 2, 1, 0.4, 0.85, 0.2, 2); if (Math.random() < dt * 4) award(POINTS.hit); }
   else if (wt < 25 && Math.random() < dt * 20) glow.burst(_b, 2, 1.5, 1, 0.5, 0.9, 0.2, 3);
   loopTick(h, w); if (h.loopH) h.loopH.set(undefined, 0, 0, 0, 0.7 + h.ramp * 0.6); if (t > h.coneSnd) { h.coneSnd = t + 0.07; rumble(h, 0.2 + h.ramp * 0.3, 50); }
 }
@@ -817,8 +701,11 @@ function updateHand(h, dt, t) {
           for (const z of zombies) {
             if (!alive(z) || z.meleeCd > 0) continue;
             const hd = pointSegDist(_a, h.tip, z.head); let bd = Infinity; for (let i = 0; i <= 4; i++) { _c.copy(_a).lerp(h.tip, i / 4); bd = Math.min(bd, pointSegDist(z.chestA, z.chestB, _c)); }
-            const s = z.scale, head = !z.headless && hd < 0.2 * s, body = bd < 0.28 * s * z.type.wide;
-            if (head || body) { z.meleeCd = 0.35; hurtZombie(z, dmgOf(it2) * (head ? 2 : 1) * clamp(speed / 3, 0.6, 1.6), { head, point: head ? z.head : h.tip, hand: h, melee: true }); rumble(h, 1, 60); audio.play(w.audio.hit, h.tip.x, h.tip.y, h.tip.z); if (w.glow) glow.burst(h.tip, 8, 2, 0.4, 0.9, 1, 0.25, 0); }
+            const s = z.scale, zone = zs.bladeHit(z, _a, h.tip), near = !z.headless && hd < 0.2 * s, body = bd < 0.28 * s * z.type.wide;
+            if (zone >= 0 || near || body) { // the blade's own line through the hit zones decides the zone (limbs can come off); else the old proximity test
+              const head = zone === 0 || (zone < 0 && near), sf = clamp(speed / 3, 0.6, 1.6), dm = dmgOf(it2) * (head ? 2 : 1) * sf; z.meleeCd = 0.35;
+              if (zone >= 0) _f.set(zs.bladeInfo.px, zs.bladeInfo.py, zs.bladeInfo.pz); else _f.copy(head ? z.head : h.tip);
+              hurtZombie(z, dm, { head, zone: zone >= 0 ? zone : head ? 0 : 1, bone: zone >= 0 ? zs.bladeInfo.bone : head ? 4 : 2, scaled: true, kind: 'melee', point: _f, dir: _e.copy(h.tip).sub(h.tipPrev).normalize(), power: Math.min(3, dmgOf(it2) * sf / ZOMBIE_AI.meleePowerDiv), hand: h, melee: true }); rumble(h, 1, 60); audio.play(w.audio.hit, h.tip.x, h.tip.y, h.tip.z); if (w.glow) glow.burst(h.tip, 8, 2, 0.4, 0.9, 1, 0.25, 0); }
           }
           for (const d of drops) if (d.life > 0 && pointSegDist(_a, h.tip, d.p.mesh.position) < 0.25) collectDrop(d);
         }
@@ -910,7 +797,7 @@ function say(title, sub = '', secs = 3, color = '#ffffff') {
   banner.mesh.visible = true; bannerGame = G.state === 'wave' || G.state === 'intermission'; bannerUntil = secs > 0 ? (bannerGame ? time.game : time.t) + secs : Infinity;
 }
 function clearField() {
-  for (const z of zombies) { if (z.state !== 'dead') { z.state = 'dead'; horde.hide(z.i); } } horde.commit(); aliveCount = 0;
+  zs.clear();
   projs.forEach((p) => { p.life = 0; p.hole = 0; p.g.visible = false; }); drops.forEach((d) => { d.life = 0; d.p.mesh.visible = false; }); prompt.mesh.visible = false; banner.mesh.visible = false;
 }
 function newGame() {
@@ -933,20 +820,14 @@ function gameOver() {
   if (G.round > G.best) { G.best = G.round; try { localStorage.setItem('breach-night-best-round', String(G.best)); } catch { /* storage unavailable */ } }
   sfx.tone(110, 1.4, { slideTo: 40, gain: 0.6, type: 'sawtooth' }); banner.mesh.visible = false; prompt.mesh.visible = false; menu.show('over');
 }
-let groanT = 0;
 function updateGame(dt, t) {
   if (G.state === 'intermission') { if ((G.timer -= dt) <= 0) G.state = 'wave'; }
   if (G.state === 'wave') {
-    if (G.toSpawn > 0 && (G.spawnT -= dt) <= 0 && aliveCount < Math.min(G.spec.maxAlive, ctx.quality.maxZombies) && R.openings.length) {
+    if (G.toSpawn > 0 && (G.spawnT -= dt) <= 0 && zs.alive < Math.min(G.spec.maxAlive, ctx.quality.maxZombies) && R.openings.length) {
       const op = pick(R.openings);
       if (spawnZombie(pickType(G.spec.weights), op, G.spec.hpMul)) { G.toSpawn--; G.spawnT = G.spec.interval * (0.6 + Math.random() * 0.8); }
     }
-    if (G.toSpawn <= 0 && aliveCount <= 0) nextRound();
-    if (t > groanT && aliveCount > 0) {
-      const ge = AUDIO_GAME.groanEvery; groanT = t + ge[0] + Math.random() * (ge[1] - ge[0]);
-      let z = null, k = Math.floor(Math.random() * MAXZ); for (let i = 0; i < MAXZ && !z; i++) { const q = zombies[(k + i) % MAXZ]; if (alive(q)) z = q; }
-      if (z) audio.vocal(z.typeName, z.state === 'hunt' ? 'growl' : Math.random() < 0.5 ? 'moan' : 'breath', z.head.x, z.head.y, z.head.z);
-    }
+    if (G.toSpawn <= 0 && zs.alive <= 0) nextRound();
   }
   if (G.state === 'wave' || G.state === 'intermission') { if (time.game - G.lastHurt > 5 && G.hp < G.maxHp) G.hp = Math.min(G.maxHp, G.hp + G.maxHp * 0.12 * dt); }
   vignette.material.opacity = Math.max(G.hp < G.maxHp * 0.3 && G.state !== 'over' && G.state !== 'menu' ? 0.25 + 0.1 * Math.sin(t * 6) : 0, vignette.material.opacity - dt * 1.6);
@@ -1160,12 +1041,12 @@ renderer.setAnimationLoop((now, frame) => {
     for (const h of hands) { h.aim.updateWorldMatrix(true, false); if (G.desktop || h.ctrl.connected) updateHand(h, dt, t); else h.dot.visible = false; }
     updateMenu();
     if (active && !G.paused) { updateGame(dt, t); updateProjectiles(dt, t); updateZombies(dt, t); updateDrops(dt, t); updateStations(dt, t); }
-    else if (G.state === 'over') { for (const z of zombies) if (z.state !== 'dead') horde.pose(z); horde.commit(); }
     fx.update(dt);
     for (const q of popups) { if (q.t > 0) { q.t -= dt; q.p.mesh.position.y += dt * 0.55; q.p.mesh.lookAt(headPos); q.p.mesh.material.opacity = Math.min(1, q.t * 3); if (q.t <= 0) q.p.mesh.visible = false; } }
   }
   if (banner.mesh.visible && (bannerGame ? time.game : t) > bannerUntil) banner.mesh.visible = false;
   updateLighting(dt); updatePerfHud(t);
+  zs.render(renderer); // dirty bone rows and instance lists go to the GPU
   renderer.render(scene, camera);
   qualityFrame(raw);
 });
@@ -1197,7 +1078,7 @@ function updatePerfHud(t) {
   const c = perfHud.ctx, W = perfHud.w, H = perfHud.h; c.clearRect(0, 0, W, H); c.fillStyle = 'rgba(6,8,10,0.78)'; roundRect(c, 0, 0, W, H, 18); c.fill();
   c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = '700 30px ui-monospace,monospace';
   c.fillStyle = perf.mean > perf.budget * 1.05 ? '#ff7a66' : '#8fd6a0'; c.fillText(`${perf.tier.toUpperCase()}${perf.auto ? ' auto' : ''}${perf.stepped ? ' -' + perf.stepped : ''}   ${perf.mean.toFixed(1)} ms  p95 ${perf.p95.toFixed(1)}  (${perf.budget.toFixed(1)})`, 16, 36, W - 32);
-  c.fillStyle = '#d5dbe2'; c.fillText(`${perf.calls} calls   ${(perf.tris / 1000).toFixed(1)}k tris   ${aliveCount} zombies`, 16, 84, W - 32);
+  c.fillStyle = '#d5dbe2'; c.fillText(`${perf.calls} calls   ${(perf.tris / 1000).toFixed(1)}k tris   ${zs.alive} zombies`, 16, 84, W - 32);
   c.fillStyle = '#8d949c'; c.font = '500 24px ui-monospace,monospace'; c.fillText(`fx ${fx.solid.live}+${fx.glow.live}  voices ${audio.stats.voices}`, 16, 128, W - 32);
   perfHud.dirty();
 }
@@ -1282,4 +1163,16 @@ const wt = document.getElementById('weapons');
 if (wt) wt.innerHTML = '<tr><th>Weapon</th><th>Where</th><th>What it does</th></tr>' + WEAPONS.map((w) => `<tr><td>${w.name}</td><td>${w.price ? 'Wall ' + w.price + (w.crate ? ' · Crate' : '') : w.crate ? 'Crate only' : 'Start'}</td><td>${w.note}</td></tr>`).join('');
 if (opt.bot) startDesktop();
 mood.setPassthrough(false);
-window.__z = { mood, fx, audio, materials, look, spawnZombie, horde, buildGun, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return aliveCount; } }; // test hook
+// Debug helpers for the debug menu: spawn a given visual variant (inside at `pos` as a hunter, else at the nearest opening),
+// and sever a bone of a live zombie (6/7/8 left arm, 9/10/11 right arm, 13/14 left shin, 16/17 right shin, 4 head).
+function spawnVariant(variant, typeName = 'walker', pos = null) {
+  if (!R.openings.length) return null; let op = R.openings[0];
+  if (pos) { let bd = Infinity; for (const o of R.openings) { const d = Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z); if (d < bd) { bd = d; op = o; } } }
+  const z = zs.spawn(typeName, op, 1, variant); if (!z) return null;
+  if (pos) { z.state = 'hunt'; z.inside = true; z.depth = -1; z.fog = 0; z.pos.set(pos.x, 0, pos.z); z.yaw = Math.atan2(headPos.x - pos.x, headPos.z - pos.z); zs.poseNow(z); }
+  return z;
+}
+function dismember(zIndex, bone) { return zs.dismember(zombies[zIndex], bone); }
+// `horde` keeps the old test surface (pose / commit); the skinned renderer is zs.horde
+const hordeCompat = { pose(z) { if (z.state !== 'dead') zs.poseNow(z); }, commit() {}, get skinned() { return zs.horde; } };
+window.__z = { mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook

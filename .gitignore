@@ -1,1 +1,4 @@
 quest-apps.zip
+*.png
+!lib/**/*.png
+!zombies/assets/**/*.png

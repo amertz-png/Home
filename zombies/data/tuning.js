@@ -65,7 +65,7 @@ export const FX_GAME = {
   heatPerShot: 0.08,       // barrel heat added per shot (drives lingering muzzle smoke)
   heatCool: 0.35,          // heat lost per second
   explosionScale: 0.55,    // fx explosion radius = blast radius x this
-  plankDepth: 0.075,       // metres in front of the wall plane where bullets meet the boards
+  plankDepth: -0.06,       // metres in front of the wall plane where bullets meet the boards (negative: nailed across the outside)
   plateHalfW: 0.32, plateHalfH: 0.23, // station backing plate half size (metres)
   plateTint: 0x3d4a45,     // painted metal behind every wall station
   glassBand: 0.25,         // metres from the window frame where broken glass still hangs

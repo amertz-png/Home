@@ -2,7 +2,7 @@
 // usage: node test/zombies.economy.mjs [screenshot-dir]      (URL=http://host:port to test another server)
 import { createRequire } from 'node:module'; const { chromium } = createRequire(process.env.NODE_GLOBAL || '/opt/node22/lib/node_modules/')('playwright');
 import assert from 'node:assert/strict';
-const out = process.argv[2] || '.', url = process.env.URL || 'http://localhost:8767';
+const out = process.argv[2] || '/tmp', url = process.env.URL || 'http://localhost:8767';
 const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const pg = await b.newPage({ viewport: { width: 480, height: 270 } }); // SwiftShader is a CPU rasteriser: keep it small so game time keeps up
 const errs = []; pg.on('pageerror', (e) => errs.push(String(e.stack || e))); pg.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
