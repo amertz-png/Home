@@ -19,6 +19,7 @@ export const YARD = {
   // ---- ground patch per opening (merged into one mesh; world-space UVs so overlapping patches are identical)
   groundDepth: 15.5,         // metres out from the wall (the portal backdrop sits at 16 m)
   groundHalfWidth: 15,       // metres either side of the opening centre
+  groundOwnMargin: 0.5,      // overlapping patches: a cell is dropped where another opening's patch is this much nearer (overdraw)
   groundUv: 0.42,            // texture repeats per metre of the ground set (render/materials.js ground)
   groundY: 0.0,              // ground height (the real floor is y = 0; the depth-only floor occluder sits at -0.002)
   pathHalfExtra: 0.55,       // concrete path half width = opening half width + this
@@ -268,7 +269,9 @@ export const ENV_GAME = {
   yardFogGain: 1.6,          // yard fog colour = gfx.js FOG x this (the same lift the portal and the horde bodies use)
   cardboardPen: 0.25,        // penetration energy a round loses through a cardboard box (bottles: MATERIAL_PEN.glass, cans / lantern: .prop)
   boardKick: 0.6,            // work-light swing strength per unit of board damage (a board hit near the light; 1 = a broken board)
-  ambienceRetry: 2,          // seconds between attempts to start the ambience beds (waits for the AudioContext + the bake)
+  ambienceRetry: 2,
+  scissor: { on: true, margin: 0.12, near: 0.02 }, // yard draws are scissored to the openings' screen rectangle (margin: metres
+                             // around each opening for the frame; near: corners closer than this to the eye = no rectangle)          // seconds between attempts to start the ambience beds (waits for the AudioContext + the bake)
   flicker: {                 // the swinging work light flickers: each bright stutter lifts the room's darkness (mood.flash)
     flash: 0.22,             // flash amount at full flicker level (x settings.flash)
     life: 0.09,              // seconds each stutter takes to decay

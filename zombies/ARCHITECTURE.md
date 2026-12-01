@@ -66,6 +66,11 @@ zombies/
     room.js             room-scan parsing (pure)
     build.js            occluders, openings, barricades, glass, props, yard portal
     stations.js         wall stations (visuals + offers)
+    yard.js             night yard behind every opening (ground, fence, trees, car, dumpster, lamps, fog, horde card)
+    dressing.js         opening detail: glass, splinters, nails, loose boards, rubble, floor / frame decals
+    props.js            reactive props on the real floor (bottles, cans, boxes, lantern) + the swinging work light
+    environment.js      System 5 glue: builds / disposes the three per room, props ballistics hook, board wear,
+                        ambience beds per phase + per opening, reverb zones, work-light flicker on the darkness
   zombie/
     skeleton.js         18-bone rig, FK/IK, look-at, Verlet ragdoll, hit zones (pure)
     body.js             procedural skinned body + gear meshes, variants
@@ -109,7 +114,7 @@ export const ctx = {
 ```
 
 `ctx.fn` holds functions whose call graph is cyclic, registered by whichever module owns them:
-`hurtZombie(z, amount, opts)`, `killZombie(z, opts)`, `maybeDrop(z)`, `hitPlank(op, plank, amount)`, `fuseTick(pos)`, optional System 5 hooks `rayProps(origin, dir, maxT) -> t` (with `rayProps.hit = { p, n, surface, pen, prop }`) and `hitProp(prop, point, dir, power)`, `explode(pos, radius, dmg, color, hand)`, `hurtPlayer(amount, fromPos)`, `award(points, atPos)`, `wallHit(origin, dir, maxT)`, `rayZombies(origin, dir, range, fat)`, `say(title, sub, secs, color)`, `giveWeapon(wi, hand)`, `equip(hand, slot)`, `interact(station, hand)`, `repairPlank(p)`, `repairAll()`, `newGame()`, `gameOver()`, `clearField()`.
+`hurtZombie(z, amount, opts)`, `killZombie(z, opts)`, `maybeDrop(z)`, `hitPlank(op, plank, amount)`, `fuseTick(pos)`, System 5 hooks `rayProps(origin, dir, maxT) -> t` (with `rayProps.hit = { p, n, surface, pen, prop }`) and `hitProp(prop, point, dir, power)` (registered by `main.js` from `room/environment.js`), `explode(pos, radius, dmg, color, hand)`, `hurtPlayer(amount, fromPos)`, `award(points, atPos)`, `wallHit(origin, dir, maxT)`, `rayZombies(origin, dir, range, fat)`, `say(title, sub, secs, color)`, `giveWeapon(wi, hand)`, `equip(hand, slot)`, `interact(station, hand)`, `repairPlank(p)`, `repairAll()`, `newGame()`, `gameOver()`, `clearField()`.
 
 Events (emit sparingly; arguments are positional):
 `sessionStart(mode)`, `sessionEnd()`, `roomBuilt()`, `roundStart(n)`, `shot(hand, weapon)`, `impact(surface, pos, normal, dir, power)`, `zombieHit(z, zone, amount)`, `zombieKilled(z, opts)`, `playerHurt(amount)`, `purchase(station)`, `settingsChanged(key)`, `qualityChanged(tierName)`, `reload(hand, step)` (every reload.js event of a hand's gun: mag_out, mag_in, slide_back, dry_fire …).
@@ -175,7 +180,10 @@ ctx.audio.play(event, x, y, z, { gain, pitch, occlusion, variant, priority })   
 ctx.audio.gunshot(weapon, x, y, z, { tier, indoor })                             // layered shot
 ctx.audio.loop(event, opts) -> handle; handle.set(x, y, z, occlusion, gain); handle.stop()
 ctx.audio.setListener(camera); ctx.audio.setReverb('indoor'|'outdoor', amount); ctx.audio.resume()
+ctx.audio.startAmbience({ room, wind, horde }); ctx.audio.setAmbience(levels); ctx.audio.setOpenings([{ x, y, z, open }]); ctx.audio.ambienceOn
 ```
+
+`play` also takes `send` (reverb send override): zombies outside in the yard use `AMBIENCE.yardSend` instead of the room's send (the reverb "zone" of a source). Ambience beds and the room's reverb level are driven only by `room/environment.js` (phases menu / intermission / wave / waveLate / over, one wind + horde bed per opening muffled by the boards left).
 
 Voices are capped (`quality.voices`), only the nearest `quality.hrtfVoices` use HRTF. Recorded samples in `assets/audio/` override synthesis per event when present (manifest in `assets/audio/manifest.json`).
 

@@ -53,9 +53,48 @@ export function createEnvironment({ scene, materials, fx, audio, mood, settings,
     yard = createYard(scene, R.openings, { quality: q, materials, walls: R.walls, ceilY: R.ceil, fogColor });
     dressing = createDressing(scene, R.openings, { materials, fx });
     props = createProps(scene, R.walls, R.openings, { materials, fx, audio, quality: q, stations: R.stations, ceilY: R.ceil, onFlicker });
+    for (const m of yard.group.children) if (m.name !== 'yardCeilingCap') { m.onBeforeRender = scissorOn; m.onAfterRender = scissorOff; }
     amb.boards = -1; // re-place the per-opening beds on the next update
     for (const op of R.openings) for (const p of op.planks) wear(p, 0);
   }
+
+  // ---- the yard is only ever seen through the openings: each yard draw is scissored to the screen rectangle of the
+  // openings in view (per eye in XR: the eye camera and viewport three.js is drawing). A software rasteriser shades the
+  // yard's hidden fragments too (early depth rejection does not save it), and on the headset it skips rasterising the
+  // large ground / fence triangles behind the real walls.
+  const _cl = new Float32Array(12), _sv = new THREE.Vector4(), _sr = new THREE.Vector4(), _sp = new THREE.Vector3(), _sm = new THREE.Matrix4();
+  const sc = { cam: null, frame: -1 }, S = ENV_GAME.scissor;
+  function scissorRect(renderer, cam) {
+    const fr = renderer.info.render.frame; if (sc.cam === cam && sc.frame === fr) return; sc.cam = cam; sc.frame = fr;
+    renderer.getCurrentViewport(_sv); _sm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; const e = _sm.elements, C = _cl;
+    for (let i = 0; i < R.openings.length; i++) { // each opening's quad (with its frame) clipped to the near plane, projected
+      const op = R.openings[i], hw = op.w / 2 + S.margin, ya = Math.max(0, op.y0 - S.margin), yb = op.y0 + op.h + S.margin; let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity;
+      for (let k = 0; k < 4; k++) { // corners in order around the quad: clip-space x, y, w
+        const u = k === 0 || k === 3 ? -hw : hw, y = k < 2 ? ya : yb, px = op.pos.x + op.right.x * u, pz = op.pos.z + op.right.z * u;
+        C[k * 3] = e[0] * px + e[4] * y + e[8] * pz + e[12]; C[k * 3 + 1] = e[1] * px + e[5] * y + e[9] * pz + e[13]; C[k * 3 + 2] = e[3] * px + e[7] * y + e[11] * pz + e[15];
+      }
+      for (let k = 0; k < 4; k++) {
+        const a = k * 3, b = ((k + 1) & 3) * 3, wa = C[a + 2], wb = C[b + 2];
+        if (wa >= S.near) { const nx = C[a] / wa, ny = C[a + 1] / wa; if (nx < a0) a0 = nx; if (nx > a1) a1 = nx; if (ny < b0) b0 = ny; if (ny > b1) b1 = ny; }
+        if ((wa >= S.near) !== (wb >= S.near)) { // the edge crosses the near plane: add the crossing point
+          const t = (S.near - wa) / (wb - wa), cx = C[a] + (C[b] - C[a]) * t, cy = C[a + 1] + (C[b + 1] - C[a + 1]) * t, nx = cx / S.near, ny = cy / S.near;
+          if (nx < a0) a0 = nx; if (nx > a1) a1 = nx; if (ny < b0) b0 = ny; if (ny > b1) b1 = ny;
+        }
+      }
+      a0 = Math.max(-1, a0); b0 = Math.max(-1, b0); a1 = Math.min(1, a1); b1 = Math.min(1, b1); // this opening on screen
+      if (a1 > a0 && b1 > b0) { if (a0 < x0) x0 = a0; if (a1 > x1) x1 = a1; if (b0 < y0) y0 = b0; if (b1 > y1) y1 = b1; }
+    }
+    if (!(x1 > x0 && y1 > y0)) { _sr.set(0, 0, 0, 0); return; } // no opening in view: the yard draws nothing
+    const px0 = Math.floor(_sv.x + (x0 * 0.5 + 0.5) * _sv.z) - 1, py0 = Math.floor(_sv.y + (y0 * 0.5 + 0.5) * _sv.w) - 1;
+    const px1 = Math.ceil(_sv.x + (x1 * 0.5 + 0.5) * _sv.z) + 1, py1 = Math.ceil(_sv.y + (y1 * 0.5 + 0.5) * _sv.w) + 1;
+    _sr.set(Math.max(_sv.x, px0), Math.max(_sv.y, py0), 0, 0); _sr.z = Math.min(_sv.x + _sv.z, px1) - _sr.x; _sr.w = Math.min(_sv.y + _sv.w, py1) - _sr.y;
+  }
+  function scissorOn(renderer, scene_, cam) {
+    if (!S.on || !R) return; scissorRect(renderer, cam);
+    renderer.state.scissor(_sr); renderer.state.setScissorTest(true);
+  }
+  function scissorOff(renderer) { if (S.on) renderer.state.setScissorTest(renderer.getScissorTest()); }
 
   // ---- the swinging work light flickers: the room's darkness lifts with each bright stutter (settings.flash scales it)
   function onFlicker(level) {

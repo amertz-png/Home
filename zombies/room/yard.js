@@ -415,11 +415,29 @@ export function createYard(scene, openings, { quality = 'medium', materials = nu
 
   // ---------------------------------------------------------------- ground (one merged patch per opening, world UVs)
   const gb = new GeoBuilder({ uv: true }), D = YARD.groundDepth, HW = YARD.groundHalfWidth, CELL = 1.0;
+  // Patches overlap (each reaches groundHalfWidth along its wall): a cell is left out when ONE other opening's patch
+  // holds the whole cell and is nearer at all four corners by groundOwnMargin. Distances drop by the margin at every
+  // hand-over, so every left-out spot is still covered by the patch of the nearest opening: no gaps, much less overdraw.
+  const corner = [0, 0, 0, 0, 0, 0, 0, 0];
+  function ownedElsewhere(o, lx, lz, x1, z1) {
+    if (!(YARD.groundOwnMargin >= 0) || ops.length < 2) return false;
+    for (let k = 0; k < 4; k++) { at(o, k & 1 ? x1 : lx, k & 2 ? z1 : lz, 0, _v); corner[k * 2] = _v.x; corner[k * 2 + 1] = _v.z; }
+    for (const j of ops) {
+      if (j === o) continue; let ok = true;
+      for (let k = 0; k < 4 && ok; k++) {
+        const x = corner[k * 2], z = corner[k * 2 + 1], dx = x - j.pos.x, dz = z - j.pos.z, dep = -(dx * j.n.x + dz * j.n.z), lat = dx * j.right.x + dz * j.right.z;
+        if (dep < 0 || dep > D || Math.abs(lat) > HW) ok = false;
+        else if (Math.hypot(dx, dz) + YARD.groundOwnMargin >= Math.hypot(x - o.pos.x, z - o.pos.z)) ok = false;
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
   for (const o of ops) {
     for (let lz = 0; lz < D; lz += CELL) for (let lx = -HW; lx < HW; lx += CELL) {
       const z1 = Math.min(D, lz + CELL), x1 = Math.min(HW, lx + CELL);
       let bad = false; for (const [cx, cz] of [[lx, lz + 0.05], [x1, lz + 0.05], [lx, z1], [x1, z1]]) { at(o, cx, cz, 0, _v); if (inside(_v.x, _v.z)) { bad = true; break; } }
-      if (bad) continue;
+      if (bad || ownedElsewhere(o, lx, lz, x1, z1)) continue;
       const g = new THREE.PlaneGeometry(x1 - lx, z1 - lz).rotateX(-Math.PI / 2);   // local: x = lat, z = depth toward +z
       const m = frameAt(o, (lx + x1) / 2, (lz + z1) / 2, 0, YARD.groundY);
       gb.add(g, m, [1, 1, 1], (x, y, z) => [x * YARD.groundUv, z * YARD.groundUv]);
