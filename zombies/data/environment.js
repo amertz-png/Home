@@ -3,7 +3,9 @@
 //   room/yard.js      reads YARD          (3D night yard behind every opening)
 //   room/dressing.js  reads DRESSING      (glass, splinters, nails, loose boards, rubble, blood at the openings)
 //   room/props.js     reads PROPS         (bottles, cans, boxes, lantern, swinging work light)
-//   main.js           reads AMBIENCE      (levels fed to core/audio.js startAmbience / setAmbience / setOpenings)
+//   room/environment.js reads AMBIENCE + ENV_GAME (integration: ambience beds, reverb zones, work-light flicker on the
+//                     room's darkness, board wear); zombie/ai.js reads TRAIL (blood trails behind crawlers) and
+//                     AMBIENCE.yardSend; zombie/ai.js fogs the bodies with room/yard.js yardFogAmount (same curve as YARD)
 // Quality tiers are keyed low / medium / high / ultra like data/quality.js.
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -34,8 +36,8 @@ export const YARD = {
 
   // ---- fog: f = 1 - exp(-(d - fogStart) * fogDensity) by horizontal distance d to the nearest opening, ramped to 1
   // between fogBack and fogFull, thinned with height (ground fog) so tree tops stand dark against the sky.
-  // yard.js exports yardFogAmount(d, y) (same curve in JS) so zombie/ai.js can fog the bodies to match: today it uses
-  // clamp((depth - 1) / 8, 0, 0.88), which is denser (0.88 at 9 m against 0.64 here); see the integration notes.
+  // yard.js exports yardFogAmount(d, y) (same curve in JS): zombie/ai.js fogs the bodies with it at chest height, so a
+  // walker fades in exactly like the ground it stands on (0.64 at the 9 m spawn depth).
   fogStart: 1,               // metres from the nearest opening where fog begins
   fogDensity: 0.13,          // per metre
   fogBack: 11.5,             // from here the fog ramps up to 1 ...
@@ -252,4 +254,43 @@ export const AMBIENCE = {
   openingY: 1.2,             // height of the per-opening ambience source (metres)
   outdoorSourceBack: 1.5,    // metres outside the opening the source sits (so it pans through the hole)
   fade: 0.4,                 // seconds (the engine's own crossfade constant; informational)
+  lateShare: 0.3,            // a wave turns 'waveLate' once no more than this share of its zombies is left to spawn ...
+  lateAlive: 10,             // ... or when this many are alive at once
+  hordeRound: { base: 0.7, perRound: 0.06, max: 1.35 }, // distant-horde level multiplier: base + perRound x (round - 1), capped
+  reverbOpenCut: 0.3,        // the room's reverb wet level drops by up to this share as the openings are torn open (zone: indoor)
+  yardSend: 0.12,            // reverb send of sounds made out in the yard (zombies outside): the room's IR barely touches them
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Integration (room/environment.js): what the game does with the yard / dressing / props.
+// ---------------------------------------------------------------------------------------------------------------------
+export const ENV_GAME = {
+  yardFogGain: 1.6,          // yard fog colour = gfx.js FOG x this (the same lift the portal and the horde bodies use)
+  cardboardPen: 0.25,        // penetration energy a round loses through a cardboard box (bottles: MATERIAL_PEN.glass, cans / lantern: .prop)
+  boardKick: 0.6,            // work-light swing strength per unit of board damage (a board hit near the light; 1 = a broken board)
+  ambienceRetry: 2,          // seconds between attempts to start the ambience beds (waits for the AudioContext + the bake)
+  flicker: {                 // the swinging work light flickers: each bright stutter lifts the room's darkness (mood.flash)
+    flash: 0.22,             // flash amount at full flicker level (x settings.flash)
+    life: 0.09,              // seconds each stutter takes to decay
+    minLevel: 0.5,           // dim stutters below this level leave the room dark
+  },
+  wear: {                    // barricade boards darken and redden as they are beaten (vertex colours on the plank material)
+    perHit: 0.22,            // wear added per point of board damage (a board has 3 hit points)
+    dark: [0.25, 0.6],       // albedo loss at full wear (per-vertex range: patchy)
+    blood: 0.35,             // extra loss of green / blue at full wear (grime + blood from the hands that tore at it)
+    repairKeep: 0.55,        // share of the wear a board keeps when it is nailed back up (battered boards stay battered)
+  },
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Blood trails: crawlers (legless or born crawling) smear blood along the real floor as they drag themselves in.
+// Placed as fx decals ('smear', fx/decals.js) from zombie/ai.js under the hips.
+// ---------------------------------------------------------------------------------------------------------------------
+export const TRAIL = {
+  step: 0.34,                // metres of crawling between smears
+  size: [0.24, 0.34],        // smear width (metres; the smear is 1.6x as long, so they overlap into a trail)
+  alpha: [0.55, 0.9],        // opacity range
+  maxDepth: 0.4,             // only from this far outside the wall plane inward (the real floor and the threshold)
+  maxFog: 0.05,              // never under yard fog
+  lateral: 0.05,             // metres of random side jitter per smear
 };

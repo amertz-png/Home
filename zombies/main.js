@@ -18,6 +18,7 @@ import { materials, upgradeLegacy } from './render/materials.js?v=3';
 import { textures } from './render/textures.js?v=3';
 import { createFx } from './fx/index.js?v=3';
 import { AudioEngine, createCompatSfx } from './core/audio.js?v=3';
+import { createEnvironment } from './room/environment.js?v=3';
 
 const MAXZ = 32, PLANK_HP = 3;
 const params = new URLSearchParams(location.search);
@@ -85,8 +86,12 @@ const fx = createFx(scene, ctx.quality, { onSound: fxSound }); ctx.fx = fx; fx.s
 const imp = fx.impacts, glow = fx.glow, smoke = fx.solid;
 // guns, hands and arms (weapon/rig.js: models, handling, reloads, player/hands.js) and hitscan ballistics (weapon/fire.js)
 const rig = createWeaponRig(scene), ballistics = createBallistics();
+// System 5: night yard behind every opening, dressing at the openings, reactive props + work light, ambience and reverb
+// (room/environment.js). Rebuilt with every room; props are a bullet target through the weapon/fire.js hook.
+const env = createEnvironment({ scene, materials, fx, audio, mood, settings, ctx, aliveCount: () => zs.alive });
+ctx.fn.rayProps = env.rayProps; ctx.fn.hitProp = env.hitProp;
 applyEnvironment(); applyMoodQuality();
-ctx.on('qualityChanged', (name, source) => { fx.setQuality(ctx.quality); audio.setQuality(ctx.quality); applyMoodQuality(); if (source !== 'governor') setGunQuality(ctx.quality); }); // no gun shader variants compiled mid-wave
+ctx.on('qualityChanged', (name, source) => { fx.setQuality(ctx.quality); env.setQuality(ctx.quality); audio.setQuality(ctx.quality); applyMoodQuality(); if (source !== 'governor') setGunQuality(ctx.quality); }); // no gun shader variants compiled mid-wave
 ctx.on('settingsChanged', (key) => {
   if (key === 'blackout') mood.setBlackout(settings.blackout, 0.6);
   if (key === 'volume') audio.setVolume(settings.volume);
@@ -101,7 +106,9 @@ const room = new THREE.Group(); scene.add(room);
 const R = { walls: [], openings: [], stations: [], info: 'No room yet', real: false, found: null, ceil: 2.7, hit: null };
 ctx.R = R;
 const occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
-const woodMat = materials.timber(), frameMat = materials.frameWood(), glassMat = materials.glass(), crateMat = materials.crateWood();
+// barricade boards: the timber material plus vertex colours, so each board can show its own wear (room/environment.js)
+const woodMat = materials.timber().clone(); woodMat.vertexColors = true; woodMat.name = 'timberWorn';
+const frameMat = materials.frameWood(), glassMat = materials.glass(), crateMat = materials.crateWood();
 const benchMat = materials.stationMetal(0x5b45c8), plateMat = materials.stationMetal(FX_GAME.plateTint);
 // GPU resources that outlive a room or a hand: everything else under `room` / a hand is disposed when it is rebuilt.
 const shared = new Set([occluderMat, woodMat, frameMat, glassMat, crateMat, benchMat, plateMat, ...Object.values(TEX)]);
@@ -177,15 +184,18 @@ function buildRoom(walls, openings, info) {
     const n = clamp(Math.round(o.h / 0.36), 2, 6), planks = [];
     for (let i = 0; i < n; i++) {
       // boards are nailed across the OUTSIDE of the frame (behind the wall plane): the dead tear them off from the yard
-      const p = new THREE.Mesh(grainUV(new THREE.BoxGeometry(o.w + 0.3, 0.155, 0.034), 0, 1 / 1.08, i % 4, 0.0775), woodMat); p.position.set((Math.random() - 0.5) * 0.06, o.y0 + (i + 0.5) * (o.h / n), -0.045 - (i % 2) * 0.012); p.rotation.z = (Math.random() - 0.5) * 0.2;
+      const pg = grainUV(new THREE.BoxGeometry(o.w + 0.3, 0.155, 0.034), 0, 1 / 1.08, i % 4, 0.0775), nv = pg.attributes.position.count, wn = new Float32Array(nv);
+      for (let k = 0; k < nv; k++) wn[k] = Math.random(); pg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nv * 3).fill(1), 3));
+      const p = new THREE.Mesh(pg, woodMat); p.userData.wearNoise = wn; p.position.set((Math.random() - 0.5) * 0.06, o.y0 + (i + 0.5) * (o.h / n), -0.045 - (i % 2) * 0.012); p.rotation.z = (Math.random() - 0.5) * 0.2;
       p.castShadow = true; p.receiveShadow = true;
-      p.userData.home = p.position.clone(); p.userData.rz = p.rotation.z; g.add(p); planks.push({ mesh: p, hp: PLANK_HP, pull: 0, jolt: 0 });
+      p.userData.home = p.position.clone(); p.userData.rz = p.rotation.z; g.add(p); planks.push({ mesh: p, hp: PLANK_HP, pull: 0, jolt: 0, wear: 0 });
     }
     const op = { pos, n: wall.n, right: wall.right, w: o.w, h: o.h, y0: o.y0, kind: o.kind, real: o.real, planks, group: g, u: o.u, wall, shards, frameW: F, climber: null };
     R.openings.push(op); wall.open.push(op);
   }
   buildStations(layoutSlots(walls, openings, WALL_ORDER.length));
   roomLighting(walls);
+  env.build(R); // yard, dressing, props (added to the scene, not `room`: env disposes the previous room's itself)
   ctx.emit('roomBuilt');
 }
 // Blackout planes, light shafts + pools at the openings, dust in the shafts, debris wall planes, reverb room size.
@@ -304,16 +314,17 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 function spawnZombie(typeName, op, hpMul, variant) { return zs.spawn(typeName, op, hpMul, variant); }
 function updateZombies(dt) { zs.update(dt); }
 function hitPlank(op, p, amount) {
-  p.hp -= amount; p.mesh.rotation.z += (Math.random() - 0.5) * 0.3; p.jolt = 0.025; p.mesh.position.z = p.mesh.userData.home.z - 0.025;
+  p.hp -= amount; env.boardHit(op, p, amount); // board wear, the work light near the opening swings p.mesh.rotation.z += (Math.random() - 0.5) * 0.3; p.jolt = 0.025; p.mesh.position.z = p.mesh.userData.home.z - 0.025;
   _a.copy(p.mesh.position).applyMatrix4(op.group.matrix);
   if (p.hp <= 0) {
     p.mesh.visible = false; audio.play('barricade.break', _a.x, _a.y, _a.z);
     for (let i = 0; i < 10; i++) smoke.emit(_a.x + op.right.x * (Math.random() - 0.5) * op.w, _a.y, _a.z + op.right.z * (Math.random() - 0.5) * op.w, op.n.x * (0.5 + Math.random() * 2), Math.random() * 2, op.n.z * (0.5 + Math.random() * 2), 0.5, 0.36, 0.22, 0.8, 6);
     for (let i = 0; i < 2; i++) fx.debris.spawnV('plank', _b.copy(_a).addScaledVector(op.right, (Math.random() - 0.5) * op.w), _c.copy(op.n).multiplyScalar(1 + Math.random() * 2).setY(1 + Math.random()));
     imp.impact('wood', _a.x, _a.y, _a.z, op.n.x, 0, op.n.z, -op.n.x, 0, -op.n.z, 2);
+    env.plankBroken(op, p, _a); // rubble + swinging loose boards inside, the work light near it swings
   } else { audio.play(Math.random() < 0.5 ? 'barricade.thump' : 'barricade.crack', _a.x, _a.y, _a.z); imp.impact('wood', _a.x, _a.y, _a.z, op.n.x, 0, op.n.z, -op.n.x, 0, -op.n.z, 0.6); }
 }
-function repairPlank(p) { p.hp = PLANK_HP; p.pull = 0; p.jolt = 0; p.mesh.visible = true; p.mesh.position.copy(p.mesh.userData.home); p.mesh.rotation.z = p.mesh.userData.rz; }
+function repairPlank(p) { env.repaired(p); p.hp = PLANK_HP; p.pull = 0; p.jolt = 0; p.mesh.visible = true; p.mesh.position.copy(p.mesh.userData.home); p.mesh.rotation.z = p.mesh.userData.rz; }
 // an opening with a zombie part-way through it is not boarded (the boards would close around its body); the Carpenter
 // finishes it once the zombie is in (zombie/ai.js update)
 function repairAll() { for (const op of R.openings) { if (zs.opBusy(op)) { op.repairPending = true; continue; } op.repairPending = false; op.planks.forEach(repairPlank); } }
@@ -773,7 +784,7 @@ function clearField() {
   // the hands let go of the old game's weapons first (any reload undone on the OLD items): their reload machines must
   // never be aborted onto a new game's inventory (newGame replaces G.inv, then re-equips)
   hands.forEach((h) => equip(h, h.slot, true));
-  zs.clear();
+  zs.clear(); env.clear();
   projs.forEach((p) => { p.life = 0; p.hole = 0; p.g.visible = false; }); drops.forEach((d) => { d.life = 0; d.p.mesh.visible = false; }); prompt.mesh.visible = false; banner.mesh.visible = false;
 }
 function newGame() {
@@ -1031,6 +1042,7 @@ renderer.setAnimationLoop((now, frame) => {
     for (const q of popups) { if (q.t > 0) { q.t -= dt; q.p.mesh.position.y += dt * 0.55; q.p.mesh.lookAt(headPos); q.p.mesh.material.opacity = Math.min(1, q.t * 3); if (q.t <= 0) q.p.mesh.visible = false; } }
   }
   if (banner.mesh.visible && (bannerGame ? time.game : t) > bannerUntil) banner.mesh.visible = false;
+  env.update(dt, t); // yard lamps / fog, dressing, props, ambience phase + boards (also in the menu)
   updateLighting(dt); updatePerfHud(t);
   zs.render(renderer); // dirty bone rows and instance lists go to the GPU
   renderer.render(scene, camera);
@@ -1116,7 +1128,7 @@ async function enter(mode) {
     say('SCANNING', 'Looking for your walls, doors and windows…', 0);
     session.addEventListener('end', () => { scan = null; clearField(); G.paused = false; G.state = 'menu'; menu.hide(); hands.forEach((h) => { h.dot.visible = false; }); overlay.style.display = ''; scene.background = PREVIEW_BG; previewEnv.visible = true; mood.setPassthrough(false); stopAllLoops(); ctx.emit('sessionEnd'); });
     session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible') pauseGame(); }); // headset taken off or system menu opened
-    ctx.emit('sessionStart', mode);
+    ctx.emit('sessionStart', mode); env.startAmbience();
   } catch (err) { statusEl.textContent = 'Could not start: ' + err.message; }
 }
 function startDesktop() {
@@ -1126,7 +1138,7 @@ function startDesktop() {
   mood.setPassthrough(false); mood.setBlackout(settings.blackout, opt.bot ? 0 : MOOD.blackoutFade); audio.setReverb('indoor', AUDIO_GAME.reverbIndoor);
   camera.position.set(0, 1.6, 0); camera.updateMatrixWorld(); headPos.set(0, 1.6, 0); headDir.set(0, 0, -1);
   applyScan([]); G.inv = [{ wi: WI.pistol, tier: 0, ammo: 12, reserve: Infinity }]; equip(hands[0], 0);
-  ctx.emit('sessionStart', 'desktop');
+  ctx.emit('sessionStart', 'desktop'); env.startAmbience();
   if (opt.bot) newGame(); else { G.state = 'menu'; menu.show('main'); renderer.domElement.requestPointerLock?.(); }
   if (!document.getElementById('xhair')) { const x = document.createElement('div'); x.id = 'xhair'; x.style.cssText = 'position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff;outline:2px solid rgba(0,0,0,.5);z-index:1;pointer-events:none'; document.body.appendChild(x); }
 }
@@ -1162,4 +1174,4 @@ function spawnVariant(variant, typeName = 'walker', pos = null) {
 function dismember(zIndex, bone) { return zs.dismember(zombies[zIndex], bone); }
 // `horde` keeps the old test surface (pose / commit); the skinned renderer is zs.horde
 const hordeCompat = { pose(z) { if (z.state !== 'dead') zs.poseNow(z); }, commit() {}, get skinned() { return zs.horde; } };
-window.__z = { mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, rig, ballistics, refill, holster, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, collectDrop, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook
+window.__z = { env, mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, rig, ballistics, refill, holster, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, collectDrop, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook

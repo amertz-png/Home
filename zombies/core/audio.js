@@ -844,6 +844,8 @@ export class AudioEngine {
     for (let i = 0; i < n; i++) { const o = A.open[i], p = list[i]; o.pan.positionX.value = p.x; o.pan.positionY.value = p.y; o.pan.positionZ.value = p.z; o.open = p.open ?? 1; }
     this._ambApply(0.3);
   }
+  /** True once startAmbience() has the beds running. */
+  get ambienceOn() { return !!this._amb; }
   setAmbience(levels) { if (this._amb) { Object.assign(this._amb.lv, levels); this._ambApply(0.4); } }
   _ambApply(tc) {
     const A = this._amb, t = this.ctx.currentTime, n = A.open.length, k = n ? 1 / Math.sqrt(n) : 0, set = (h, v) => h.g.gain.setTargetAtTime(v * h.k, t, tc);

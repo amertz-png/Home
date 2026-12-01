@@ -25,12 +25,16 @@ import { ZTYPES, HIT_ZONES, LOCOMOTION, ZOMBIE_ATTACKS, ZOMBIE_AI as AI, ZOMBIE_
 import { ATTACKS, ANIM_LOD, BASH, CLIMB, SEV, REACT } from '../data/zombieAnim.js?v=3';
 import { POINTS, DIFFICULTY } from '../data/economy.js?v=3';
 import { FX_GAME, AUDIO_GAME } from '../data/tuning.js?v=3';
+import { TRAIL, AMBIENCE } from '../data/environment.js?v=3';
+import { yardFogAmount } from '../room/yard.js?v=3';
 
 const B = SK.BONE;
 const ZONE_NAME = ['head', 'torso', 'arms', 'arms', 'legs', 'legs'];
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const alive = (z) => z.state !== 'dead' && z.state !== 'dying';
+// yard fog over a body: the yard's own curve (room/yard.js), so a walker fades in exactly like the ground it stands on
+const fogAt = (depth) => (depth <= 0 ? 0 : Math.min(AI.fogMax, yardFogAmount(depth, AI.fogHeight)));
 const MAX_CORPSE_ROWS = 14, GIB_ROWS = 48, MAX_RAGDOLLS = 8; // the largest quality tier's corpses / gibs / ragdolls
 
 function pickWeighted(table) {
@@ -47,7 +51,7 @@ const ZONE_OF_BONE = [1, 1, 1, 1, 0, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5];
 const _w = new THREE.Vector3(), _u = new THREE.Vector3(), _p = new THREE.Vector3(), _dir = new THREE.Vector3();
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q2 = new THREE.Quaternion();
 const RAY = new Float32Array(6), SKHIT = SK.createHit(), FP = new Float32Array(3);
-const VO = { gain: 1, occlusion: 0, pitch: 1 }, SO = { gain: 0.5, occlusion: 0 };
+const VO = { gain: 1, occlusion: 0, pitch: 1, send: undefined }, SO = { gain: 0.5, occlusion: 0, send: undefined };
 const KO = { head: false, melee: false, noPoints: false, nuke: false, hand: null, point: null, dir: null, power: 0, blast: null, radius: 0 };
 const KPOINT = new THREE.Vector3(), KDIR = new THREE.Vector3(), KBLAST = new THREE.Vector3();
 
@@ -82,7 +86,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       i, state: 'dead', typeName: 'walker', type: ZTYPES.walker, variant: 'civilian', op: null, pos: new THREE.Vector3(), yaw: 0, depth: 0, lat: 0,
       hp: 0, speed: 0, scale: 1, pose: SK.createPose(), rig: SK.canonicalRig(), anim: createAnimState(i * 7919 + 13), ds: createDamageState(), look: {},
       head: new THREE.Vector3(), chestA: new THREE.Vector3(), chestB: new THREE.Vector3(), frozen: 0, chill: 0, burn: 0, slow: 0, fuse: 0, fuseDmg: 0,
-      lastHand: null, severed: 0, crawling: false, headless: false, fog: 0, flash: 0, meleeCd: 0,
+      lastHand: null, severed: 0, crawling: false, headless: false, fog: 0, flash: 0, meleeCd: 0, trailOk: false, trX: 0, trZ: 0,
       // internals
       gait: 'shamble', cur: 0, stopDepth: 0.8, climb: 0, climbing: false, climbDur: 2.5, attack: 'swipe', struck: false, stagT: 0, animAcc: 0, animDt: 1 / 72,
       dist: 0, lod: 0, voiceT: 0, painT: 0, clawT: 0, dieT: 0, corpse: -1, cm: null, plank: null, girth: 1, shape: null, shapeInv: null, baseSpeed: 0,
@@ -224,14 +228,14 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     let sev = 0; for (const b of z.look.missing) sev |= SEV_OF_BONE[b] || 0;
     if (LM.crawl) sev |= SEV.SHIN_L | SEV.SHIN_R;
     ds.severed = sev; ds.crawler = !!LM.crawl; ds.blood = 0;
-    z.severed = sev; z.crawling = !!LM.crawl; z.headless = false;
+    z.severed = sev; z.crawling = !!LM.crawl; z.headless = false; z.trailOk = false;
     z.lat = (Math.random() - 0.5) * Math.max(0.1, op.w - 0.5); z.depth = AI.lane - Math.random() * AI.laneJitter; z.yaw = Math.atan2(op.n.x, op.n.z);
     z.stopDepth = (z.crawling ? AI.crawlDepth : AI.bashDepth) * z.scale;
     z.climb = 0; z.climbing = false; z.attack = pickWeighted(ZOMBIE_ATTACKS[typeName] || ZOMBIE_ATTACKS.walker) || 'swipe'; z.struck = false;
     z.frozen = 0; z.chill = 0; z.burn = 0; z.slow = 0; z.fuse = 0; z.fuseDmg = 0; z.lastHand = null; z.flash = 0; z.meleeCd = 0; z.stagT = 0;
     z.voiceT = rnd(0.5, VOX.every[1]); z.painT = 0; z.clawT = AI.crawlerClaw * Math.random(); z.dieT = 0; z.corpse = -1; z.cm = null; z.plank = null;
     z.tintB = -1; z.tintF = -1; z.reactF = -1; z.animAcc = Math.random() * 0.03; z.inside = false; z.floorY = 0;
-    z.fog = clamp((z.depth - AI.fogStart) / (AI.lane - AI.fogStart), 0, AI.fogMax);
+    z.fog = fogAt(z.depth);
     z.pos.set(op.pos.x + op.right.x * z.lat - op.n.x * z.depth, 0, op.pos.z + op.right.z * z.lat - op.n.z * z.depth);
     z.state = 'approach';
     const row = z.i; setLook(row, z); horde.setVisible(row, true); horde.setLod(row, 1);
@@ -294,14 +298,14 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   }
   function vocal(z, kind) {
     const a = ctx.audio; if (!a || z.dist > VOX.range) return;
-    VO.gain = VOX.gain[kind] || 1; VO.occlusion = occlusionOf(z); VO.pitch = 1;
+    VO.gain = VOX.gain[kind] || 1; VO.occlusion = occlusionOf(z); VO.pitch = 1; VO.send = z.inside || z.state === 'hunt' ? undefined : AMBIENCE.yardSend;
     a.vocal(z.typeName, kind, z.head.x, z.head.y, z.head.z, VO);
   }
   function step(z, foot, hand) {
     const a = ctx.audio; if (!a || z.dist > VOX.stepRange) return;
     if (hand) { const b = (foot ? B.HAND_R : B.HAND_L) * 3; FP[0] = z.pose.wp[b]; FP[1] = 0; FP[2] = z.pose.wp[b + 2]; } else footPoint(z.rig, z.pose, foot, 2, FP, 0);
     const surf = z.crawling ? VOX.crawlStep : z.inside || z.state === 'hunt' ? ctx.settings.floor : VOX.outsideStep;
-    SO.gain = VOX.gain.step * (z.type.scale > 1.1 ? 1.4 : 1); SO.occlusion = occlusionOf(z);
+    SO.gain = VOX.gain.step * (z.type.scale > 1.1 ? 1.4 : 1); SO.occlusion = occlusionOf(z); SO.send = z.inside || z.state === 'hunt' ? undefined : AMBIENCE.yardSend;
     a.step(surf, FP[0], FP[1], FP[2], SO);
   }
 
@@ -332,6 +336,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       { const ex = hp.x - z.pos.x, ez = hp.z - z.pos.z; z.dist = Math.sqrt(ex * ex + ez * ez); }
       if (z.state === 'approach' || z.state === 'bash' || z.state === 'enter') aiOutside(z, op, spd, dt, stopped);
       else aiHunt(z, spd, dt, stopped);
+      if (z.crawling) bloodTrail(z);
       // ---- animation (distance LOD) + events
       z.animAcc += dt;
       const near = z.dist < q.animLodNear;
@@ -374,6 +379,16 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     updateGibs(dt);
   }
   const BURN_OPTS = { silent: true };
+  // crawlers smear blood along the real floor under their hips as they drag themselves in (fx decal 'smear', data TRAIL)
+  function bloodTrail(z) {
+    if (z.depth > TRAIL.maxDepth || z.fog > TRAIL.maxFog || z.climbing) { z.trailOk = false; return; }
+    const wp = z.pose.wp, x = wp[0], y = z.floorY || 0, zz = wp[2];
+    if (!z.trailOk) { z.trailOk = true; z.trX = x; z.trZ = zz; return; }
+    const dx = x - z.trX, dz = zz - z.trZ, d2 = dx * dx + dz * dz; if (d2 < TRAIL.step * TRAIL.step) return;
+    const d = Math.sqrt(d2), ux = dx / d, uz = dz / d, j = (Math.random() - 0.5) * 2 * TRAIL.lateral;
+    ctx.fx.decals.add('smear', (x + z.trX) * 0.5 - uz * j, y, (zz + z.trZ) * 0.5 + ux * j, 0, 1, 0, rnd(TRAIL.size[0], TRAIL.size[1]) * z.scale, -ux, 0, -uz, rnd(TRAIL.alpha[0], TRAIL.alpha[1]));
+    z.trX = x; z.trZ = zz;
+  }
 
   function blocked(z, op, gapMul) {
     for (let k = 0; k < MAXZ; k++) {
@@ -442,7 +457,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     }
     if (!z.climbing) z.pos.set(op.pos.x + op.right.x * z.lat - op.n.x * z.depth, 0, op.pos.z + op.right.z * z.lat - op.n.z * z.depth);
     z.yaw = Math.atan2(op.n.x, op.n.z);
-    z.fog = clamp((z.depth - AI.fogStart) / (AI.lane - AI.fogStart), 0, AI.fogMax);
+    z.fog = fogAt(z.depth);
     if (z.depth < 0) z.inside = true;
   }
   function pickPlank(z, op) { // the remaining board nearest chest height (a crawler takes the lowest)

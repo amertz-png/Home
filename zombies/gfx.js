@@ -42,6 +42,9 @@ export const TEX = {
     const fog = g.createLinearGradient(0, hz - 70, 0, h); fog.addColorStop(0, 'rgba(70,105,125,0)'); fog.addColorStop(0.5, 'rgba(70,105,125,0.55)'); fog.addColorStop(1, 'rgba(22,36,44,1)'); g.fillStyle = fog; g.fillRect(0, hz - 70, w, h - hz + 70);
   }, true),
 };
+// the sky wraps around horizontally but not vertically: with repeat in v the top row filtered against the bottom (fog)
+// rows and drew a grey band at the top of a door seen from close by
+TEX.outside.wrapT = THREE.ClampToEdgeWrapping;
 export const FOG = new THREE.Color(0x20343f);
 const PORTAL_GAIN = 1.6; // the yard is graded with everything else (ACES + grade): lift it so the moonlit yard still reads
 
@@ -60,7 +63,7 @@ export function portalMaterial(origin, right, normal) {
             float n = sin(lat * 7.0 + sin(dist * 3.0)) * sin(dist * 5.0 + lat * 2.0);
             vec3 dirt = vec3(0.010, 0.014, 0.011) + 0.004 * n; float path = smoothstep(1.3, 0.5, abs(lat)); dirt = mix(dirt, vec3(0.026, 0.023, 0.018), path * 0.7);
             col = mix(dirt, uFog, clamp(dist / 13.0, 0.0, 1.0)); }
-          else { vec3 q = vW + d * tB; vec2 uv = vec2(dot(q - uO, uR) / 34.0 + 0.5, clamp(q.y / 11.0 + 0.2, 0.0, 1.0)); col = texture2D(map, uv).rgb; }
+          else { vec3 q = vW + d * tB; vec2 uv = vec2(dot(q - uO, uR) / 34.0 + 0.5, clamp(q.y / 11.0 + 0.2, 0.004, 0.996)); col = texture2D(map, uv).rgb; }
         }
         gl_FragColor = vec4(col * uGain, 1.0);   // opaque: covers the passthrough inside the opening (alpha 1)
         #include <tonemapping_fragment>

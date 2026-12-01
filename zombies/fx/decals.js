@@ -45,6 +45,7 @@ export const DECAL_KINDS = {
   splash:  { cat: CAT.spray, cells: [9, 10], life: 45, fade: 5, grow: 0.06, aspect: 1, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.6 },
   spray:   { cat: CAT.spray, cells: [12, 13], life: 45, fade: 5, grow: 0.06, aspect: 1.5, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.6 },
   run:     { cat: CAT.drips, cells: [14], life: 45, fade: 5, grow: 3.0, aspect: 3.2, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.8, run: 1 },
+  smear:   { cat: CAT.drips, cells: [14], life: 70, fade: 6, grow: 0.25, aspect: 1.6, rgb: BLOOD_RGB, alpha: 0.85, dry: 1, wet: 0.5 }, // drag trail on the floor (zombie/ai.js crawlers)
   drip:    { cat: CAT.drips, cells: [15], life: 35, fade: 4, grow: 0.1, aspect: 1, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.7 },
 };
 

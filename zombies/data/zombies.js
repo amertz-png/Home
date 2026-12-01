@@ -66,7 +66,8 @@ export const ZOMBIE_AI = {
   attackChase: 0.25,              // speed fraction while winding up (keeps pressure without sliding)
   staggerPause: 0.45,             // s of no forward motion after a staggering hit
   dyingTime: 2.6,                 // s a killed zombie keeps its slot (state 'dying') before the corpse goes on alone
-  fogStart: 1, fogMax: 0.88,      // yard fog: from this depth outside, up to this amount at the far end of the lane
+  fogMax: 0.95,                   // cap on the yard fog over a body (the curve itself is room/yard.js yardFogAmount, data/environment.js YARD)
+  fogHeight: 1.0,                 // height (metres) the yard fog curve is read at for a body (chest: below YARD.fogHeight, so no thinning)
   hitPowerDiv: 100,               // weapon power = damage of the whole shot / this (pistol 0.3, rifle ~1, shotgun ~2)
   meleePowerDiv: 150,             // (legacy) melee power = blade damage x swing factor / this
   meleeSpeedPower: 2.5,           // melee power = blade speed (m/s) / this, x1.4 for energy blades: a 4 m/s slash ~1.6 severs limbs
