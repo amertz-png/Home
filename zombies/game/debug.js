@@ -194,8 +194,8 @@ export function createDebugPage({ ui = null, theme = null, actions = {}, weapons
       txt(c, `${weapons.length} weapons · ${WEAPONS_PER_PAGE} per page`, 1050, 650, '500 22px system-ui,sans-serif', T.muted, 'center');
       txt(c, 'A 4th gun replaces the one in that hand.', 1050, 682, '500 20px system-ui,sans-serif', T.muted, 'center');
     } else {
-      txt(c, 'Visual toggles act at once and are not saved. Hit zones and room planes are debug draws.', W / 2, 590, '500 24px system-ui,sans-serif', T.body, 'center', W - 120);
-      txt(c, 'Quality cycles the tier the governor would pick; render scale applies on the next session.', W / 2, 628, '500 22px system-ui,sans-serif', T.muted, 'center', W - 120);
+      txt(c, 'Blackout, shadows and time are session overrides; flashlight, perf HUD and quality are saved settings.', W / 2, 590, '500 24px system-ui,sans-serif', T.body, 'center', W - 120);
+      txt(c, 'Hit zones and room planes are debug draws. Render scale applies on the next session.', W / 2, 628, '500 22px system-ui,sans-serif', T.muted, 'center', W - 120);
     }
     c.fillStyle = statusOk ? T.ok : T.warn; c.beginPath(); c.arc(356, H - 63, 7, 0, 7); c.fill();
     txt(c, status, 374, H - 62, '500 24px system-ui,sans-serif', statusOk ? T.body : T.warn, 'left', W - 434);
