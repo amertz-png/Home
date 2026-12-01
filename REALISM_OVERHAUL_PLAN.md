@@ -362,7 +362,7 @@ Target: the headset's native refresh on Quest 3 (72 Hz = 13.9 ms, or 90 Hz = 11.
 
 | Area | Result | Where |
 | --- | --- | --- |
-| Debug / test gallery in the game | The page (`game/debug.js`, built in system 4's batch) is wired into the in-headset menu: Settings → "Debug / test gallery", or straight from boot with `?debug=1` (after "Desktop preview", or after the room scan in a headset). `onShow` / `onHide` run on entering and leaving the page (also when the menu hides). Every documented action is implemented on the live game (below) | `main.js` menu (`go`, `hide`, `build`, `ui.draw`), `game/debugTools.js` |
+| Debug / test gallery in the game | The page (`game/debug.js`, written earlier and tested alone by `test/debug.verify.mjs`) is wired into the in-headset menu: Settings → "Debug / test gallery", or straight from boot with `?debug=1` (after "Desktop preview", or after the room scan in a headset). `onShow` / `onHide` run on entering and leaving the page (also when the menu hides). Every documented action is implemented on the live game (below) | `main.js` menu (`go`, `hide`, `build`, `ui.draw`), `game/debugTools.js` |
 | Spawns | Each visual variant (the "Heavy" button sends `brute`) and each gameplay type, one at a time or a line-up of all five 0.9 m apart, 2.5 m in front of the head (horizontal), pulled in to 0.45 m in front of a nearer wall, facing the player as hunters already inside. **Frozen** = `z.hold` (new in `zombie/ai.js`: stands in its idle pose, no walk / turn / attack, still takes hits, staggers, dies normally); **walking** = an ordinary hunter | `debugTools.js` `spot`, `place`; `ai.js` `hold` |
 | Horde tools | Kill all (no points); ragdoll on the next kill (`zs.forceRagdoll`, one-shot, skips the tier's ragdoll cap); cut a random limb / behead the nearest live zombie (`zs.dismember`); set round 1–999 (clears the field, starts that round's intermission) | `ai.js`, `debugTools.js` |
 | Weapons | Any of the 21 weapons at tier 0 / 1 / 2 into the left or right hand (through the normal `giveWeapon` + `refill`, so bag limits hold); infinite ammo (the magazine is topped up after each shot unless a reload is in progress; reserve kept full); god mode (`hurtPlayer` ignores damage); +10,000 points | `main.js` `dbgFlags`, `debugTools.js` |
@@ -372,7 +372,29 @@ Target: the headset's native refresh on Quest 3 (72 Hz = 13.9 ms, or 90 Hz = 11.
 
 ### Verification runs
 
-SUITE_RESULTS
+The full suite ran twice on the final code (`/README.md` "Tests" has the commands), one test at a time, every test passing with zero page errors (the browser tests fail on any page error or console error; the newer ones also on console warnings). Pass 1 ran partly alongside other browser jobs, hence its longer times.
+
+| Test | Pass 1 | Pass 2 |
+| --- | --- | --- |
+| `node --test` skeleton, zombie.anim, zombie.damage, handling, reload | pass, 1 s | pass, 1 s |
+| room.test | pass, 0 s | pass, 0 s |
+| golf.test | pass, 4 s | pass, 4 s |
+| zombies.browser (self-play, 3 samples) | pass, 95 s | pass, 94 s |
+| zombies.economy | pass, 1464 s | pass, 998 s |
+| zombies.combat | pass, 471 s | pass, 228 s |
+| xr.emulated (IWER) | pass, 385 s | pass, 191 s |
+| mood.xr (IWER) | pass, 37 s | pass, 35 s |
+| guns.verify | pass, 43 s | pass, 40 s |
+| hands.verify | pass, 28 s | pass, 28 s |
+| fx.verify | pass, 8 s | pass, 7 s |
+| zombies.body.verify | pass, 31 s | pass, 30 s |
+| materials.verify | pass, 43 s | pass, 42 s |
+| audio.verify | pass, 22 s | pass, 22 s |
+| env.verify | pass, 89 s | pass, 89 s |
+| debug.verify | pass, 2 s | pass, 2 s |
+| debug.game (new) | pass, 668 s | pass, 652 s |
+
+No test was flaky in either pass, and no assertion was weakened. The perf harness ran once on the final code (section 10, "System 7" rows): no change outside the run-to-run noise against System 6 (XR C heavy on medium: 129.1 / 133 stereo calls vs 131.3 / 136, 263k vs 264k triangles, 6.10 vs 6.27 ms JS per frame, 11.3 vs 12.1 MB/s garbage, no program linked during play; the governor's medium → low step links 0 programs in a 9.6 ms frame). The debug hooks cost nothing while the gallery is closed (one flag read per hit, per trigger pull and per frame).
 
 ### End-to-end play-through
 
@@ -517,6 +539,7 @@ All numbers are headless Chromium with the SwiftShader software renderer (CPU), 
 | After system 5 | XR_C_heavy, same run settings | 191.2 / max 199 | 420k (both eyes) | +32 stereo calls (the yard, dressing and props are drawn once per eye); 45 programs, none linked during play; frame JS 7.01 ms. Candidates for system 6: one decal pass for yard + dressing (one atlas), props' bottles / cans / boxes as one instanced mesh, props and dressing out of the shadow pass on medium, per-eye yard skip through the eye layers |
 | After system 6 | C_heavy, same run settings (high) | 77.7 / max 86 | 319k | merged occluders, panel atlas, merged rack LOD, `lod0Max`, hand LOD, single-pass cards; frame JS 7.1 ms; 44 programs, none linked during play (full table: "System 6" below) |
 | After system 6 | XR_C_heavy, same run settings (medium) | 131.3 / max 136 | 264k (both eyes) | inside the ~150 stereo-call and ~300k-per-eye budgets; 12.1 MB/s of garbage (28.8 before); governor step medium → low links 0 programs (25 before) |
+| After system 7 | XR_C_heavy, same run settings (medium) | 129.1 / max 133 | 263k (both eyes) | debug gallery wired in; unchanged within run-to-run noise: 11.3 MB/s of garbage, 6.1 ms frame JS, no program linked during play (full rows: "System 7" below) |
 
 System 2 notes: the horde draws one call per layer in use (LOD0, LOD1, each gear piece worn by someone) plus the gib layer, each doubled by the flashlight shadow pass when `quality.shadows`; a JS CPU profile of heavy combat shows the zombie code (anim, skeleton, ai) at well under 1 % of samples, the rest being rendering. Bone uploads are partial (`texSubImage2D` of the dirty rows only). fx adds at most 11 draw calls (5 pools + up to 6 debris shapes); the darkness adds 2 (room planes + fallback) plus 1 for shaft cards; the station backing plates are one merged mesh. 21–32 shader programs after a wave. Software-renderer frame time at 480×270: ~84 ms in a light round, ~170 ms with 20 zombies and the LMG on high, ~120 ms on low; real Quest numbers need the in-headset Performance HUD.
 
@@ -566,6 +589,16 @@ All rows below come from `test/perf.measure.mjs` on the same 4-core host on the 
 | System 6 | D · effects stress @medium | medium | 63 / 81 | 202k / 229k | - | 5.86 / 12.87 / 44 | 2.41 / 3.45 | 44→44 | 11.4 | 717 |  |
 | System 6 | E · corpses @medium | medium | 64 / 76 | 159k / 184k | - | 6.28 / 13.82 / 25 | 2.39 / 3.90 | 44→44 | 9.3 | 550 |  |
 | System 6 | XR G · governor step (stereo) | low | 126 / 135 | 208k / 287k | 104k / 144k | 5.74 / 8.63 / 16 | 1.87 / 3.87 | 94→94 | 11.9 | 183 | step frame 7 ms JS, 0 programs linked from the step on |
+| System 7 | A · menu idle | high | 63 / 63 | 120k / 120k | - | 3.54 / 6.50 / 24 | 0.66 / 2.87 | 39→39 | 5.0 | - | re-run on the final code (calibration 28.2 ms vs 37.1 for the System 6 run) |
+| System 7 | B · round 1 light | high | 69 / 72 | 202k / 229k | - | 6.59 / 15.26 / 45 | 2.15 / 4.43 | 44→44 | 9.8 | - |  |
+| System 7 | C · heavy horde | high | 80 / 85 | 301k / 301k | - | 7.21 / 16.29 / 27 | 3.09 / 4.12 | 44→44 | 10.8 | - |  |
+| System 7 | D · effects stress | high | 73 / 81 | 451k / 483k | - | 6.33 / 11.26 / 20 | 2.34 / 3.99 | 45→45 | 11.5 | - |  |
+| System 7 | E · corpses | high | 78 / 87 | 312k / 315k | - | 6.13 / 13.41 / 23 | 2.30 / 3.83 | 45→45 | 10.1 | - |  |
+| System 7 | C · heavy horde @low | low | 56 / 60 | 94k / 94k | - | 5.61 / 13.98 / 34 | 2.25 / 3.35 | 35→35 | 8.4 | - |  |
+| System 7 | C · heavy horde @medium | medium | 61 / 72 | 161k / 185k | - | 6.21 / 13.47 / 36 | 2.66 / 3.56 | 43→43 | 10.4 | - |  |
+| System 7 | C · heavy horde @ultra | ultra | 78 / 84 | 446k / 446k | - | 7.75 / 15.05 / 34 | 3.08 / 4.67 | 44→44 | 10.7 | - |  |
+| System 7 | XR C · heavy (stereo) | medium | 129 / 133 | 263k / 286k | 132k / 143k | 6.10 / 8.88 / 19 | 1.94 / 4.16 | 44→44 | 11.3 | - |  |
+| System 7 | XR G · governor step (stereo) | low | 124 / 133 | 208k / 286k | 104k / 143k | 5.71 / 9.02 / 20 | 1.96 / 3.75 | 96→96 | 10.5 | - | step frame 9.6 ms JS, 0 programs linked from the step on |
 
 What the perf pass changed, emulated Quest 3 on medium in the heavy wave (XR C): stereo draw calls 192 / 198 → **131 / 136** (budget ~150; the baseline game drew 123 / 128), triangles per eye 210k / 239k → **132k / 144k** (budget ~300k), garbage 28.8 → 12.1 MB/s, render JS 5.38 → 4.26 ms, no program compiled during play. The governor's medium → low step mid-wave linked 25 programs in one 1,455 ms frame under SwiftShader before (a multi-frame freeze on the headset); it now links none and its frame costs 7 ms of JS against a 5.7 ms mean. On desktop medium the heavy wave went from 84 / 101 calls and 246k / 313k triangles to 68 / 80 and 158k / 182k; low from 76 / 84 and 126k to 58 / 64 and 96k. Desktop high and ultra (not Quest tiers) still exceed the per-eye triangle budget in the effects scenario (D, 442k mean): their bodies, LOD1 bodies, gear and gibs all cast the flashlight shadow every frame.
 
