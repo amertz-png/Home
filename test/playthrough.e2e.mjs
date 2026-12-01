@@ -12,6 +12,7 @@
 // usage: node test/playthrough.e2e.mjs <dir with node_modules/iwer> [shotsDir] [desktop|xr]      URL=http://localhost:8767
 import { createRequire } from 'node:module'; import fs from 'node:fs'; import assert from 'node:assert/strict';
 const { chromium } = createRequire(process.env.NODE_GLOBAL || '/opt/node22/lib/node_modules/')('playwright');
+const QUICK = !!process.env.E2E_QUICK; // development only: jump to round 3 with the gallery instead of playing rounds 1-2
 const S = process.argv[2] || '.', OUT = process.argv[3] || S, ONLY = process.argv[4] || '', url = process.env.URL || 'http://localhost:8767';
 fs.mkdirSync(OUT, { recursive: true });
 const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
@@ -90,9 +91,9 @@ async function desktop() {
   // apart; the bot's hand gets the Warden AR from the gallery (it still aims, fires and reloads through the normal input)
   await ev(() => { const z = window.__z; z.debug.flags.god = true; z.debug.tools.actions.giveWeapon(z.WI.ar, 0, 'right'); z.opt.bot = true;
     window.__fast = setInterval(() => { if (z.G.state === 'intermission' && z.G.timer > 1) z.G.timer = 1; if (z.G.state === 'wave' && z.G.spawnT > 0.3) z.G.spawnT = 0.3; }, 100); });
-  await T.toRound(3, 2400000);
+  if (QUICK) await ev(() => window.__z.debug.tools.actions.setRound(3)); await T.toRound(3, 2400000);
   const r3 = await ev(() => { const z = window.__z; clearInterval(window.__fast); z.opt.bot = false; z.G.timer = 1e6; return { round: z.G.round, kills: z.G.kills, earned: z.G.earned, points: z.G.points }; });
-  console.log('  round 3 reached:', JSON.stringify(r3)); assert.ok(r3.kills >= 4 && r3.earned > 0, 'the bot killed zombies for points');
+  console.log('  round 3 reached:', JSON.stringify(r3)); if (!QUICK) assert.ok(r3.kills >= 4 && r3.earned > 0, 'the bot killed zombies for points');
   await ev(() => { const z = window.__z; for (const q of z.zombies) if (q.state !== 'dead' && q.state !== 'dying') z.ctx.fn.killZombie(q, { noPoints: true }); z.G.state = 'intermission'; z.G.timer = 1e6; });
   await pg.screenshot({ path: `${OUT}/e2e-desktop-round3.png` });
 
@@ -110,7 +111,7 @@ async function desktop() {
   for (let i = 0; i < 3; i++) { await pg.mouse.down(); await frames(2); await pg.mouse.up(); await frames(8); }
   const shot = await ev(() => window.__z.G.inv[window.__z.hands[0].slot].ammo); assert.ok(shot < before, `fired (${before} -> ${shot})`);
   await key('KeyR'); await until(() => window.__z.hands[0].rl.assist);
-  await until(() => { const z = window.__z, h = z.hands[0], it = z.G.inv[h.slot]; return !h.rl.assist && it.ammo >= before; }, null, 120000);
+  await until((before) => { const z = window.__z, h = z.hands[0], it = z.G.inv[h.slot]; return !h.rl.assist && it.ammo >= before; }, before, 120000);
 
   step('desktop: pause (Escape), every settings button, resume');
   await key('Escape');
@@ -180,8 +181,11 @@ async function xr() {
   const click = async (name, hand = 'right') => { await button(name, 1, hand); await button(name, 0, hand); };
   const EYE = { x: 0.5, y: 1.35, z: 0.1 };
   const aimAt = async (p) => { await ev(([p, e]) => { const T3 = window.__z.THREE; window.__x.aim(new T3.Vector3(p.x, p.y, p.z), e); }, [p, EYE]); await frames(4); };
+  // the left controller points at the floor, out of the menu's way (the first hand whose ray is on the panel owns it)
+  const leftAway = () => ev(() => { const c = window.__xr.controllers.left; c.position.set(0.0, 1.0, 0.3); c.quaternion.set(0.7071, 0, 0, 0.7071); });
+  await leftAway();
   await ev(([e]) => { const T3 = window.__z.THREE; window.__x.aim(window.__x.panelPoint(650, 337), e); }, [EYE]); await frames(4); await ev(() => window.__x.calibrate());
-  const press = async (l) => { const p = await ev((l) => { const [px, py] = window.__h.centre(l), q = window.__x.panelPoint(px, py); return { x: q.x, y: q.y, z: q.z }; }, l); await aimAt(p); await aimAt(p); await click('trigger'); };
+  const press = async (l) => { await leftAway(); const p = await ev((l) => { const [px, py] = window.__h.centre(l), q = window.__x.panelPoint(px, py); return { x: q.x, y: q.y, z: q.z }; }, l); await aimAt(p); await aimAt(p); await click('trigger'); };
   const pressCheck = async (l, check) => { await press(l); if (check) await until(check, null, 20000); };
 
   step('xr: START with the controller laser');
@@ -201,10 +205,10 @@ async function xr() {
       c.updateButtonValue('trigger', (k++ >> 1) & 1); // pressed two ticks, released two
     }, 30);
   });
-  await T.toRound(3, 3000000);
+  if (QUICK) await ev(() => window.__z.debug.tools.actions.setRound(3)); await T.toRound(3, 3000000);
   const r3 = await ev(() => { const z = window.__z; clearInterval(window.__auto); window.__xr.controllers.right.updateButtonValue('trigger', 0); z.G.timer = 1e6;
     for (const q of z.zombies) if (q.state !== 'dead' && q.state !== 'dying') z.ctx.fn.killZombie(q, { noPoints: true }); z.G.state = 'intermission'; return { round: z.G.round, kills: z.G.kills, heads: z.G.heads, earned: z.G.earned, tier: z.ctx.quality.name }; });
-  console.log('  round 3 reached:', JSON.stringify(r3)); assert.ok(r3.kills >= 4 && r3.earned > 0, 'the scripted controller killed zombies for points');
+  console.log('  round 3 reached:', JSON.stringify(r3)); if (!QUICK) assert.ok(r3.kills >= 4 && r3.earned > 0, 'the scripted controller killed zombies for points');
   await pg.screenshot({ path: `${OUT}/e2e-xr-round3.png` });
 
   step('xr: buy, overclock, perk by pointing and squeezing GRIP');

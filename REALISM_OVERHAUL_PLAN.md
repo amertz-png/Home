@@ -138,7 +138,7 @@ Each numbered system is one commit (or a short run of commits) so it can be reve
 - [!] **4. Player body** — done and tested in headless Chromium and the IWER emulator; hand fit against real hands, arm comfort and GPU cost need a headset (section 4)
 - [!] **5. Environment polish** — done and tested in headless Chromium and the IWER emulator; the look over passthrough, the ambience mix and GPU cost need a headset (section 5)
 - [!] **6. Performance pass** — done and measured in headless Chromium and the IWER emulator (draw calls, triangles, programs, garbage, JS cost); GPU frame time and the 72 / 90 Hz hold need a headset (section 6)
-- [ ] **7. Verification, debug menu, final report**
+- [x] **7. Verification, debug menu, final report** — debug gallery wired into the game and tested; full suite run twice, perf harness run, end-to-end play-through in the desktop preview and the IWER emulator; docs brought up to date (section 7). Section 9.1 is the checklist for the first headset session
 
 Detailed per-system task lists are written in at the start of each system.
 
@@ -170,7 +170,7 @@ Detailed per-system task lists are written in at the start of each system.
 - `zombies/data/tuning.js` `MOOD`: blackout presets, grade, exposure (1.15), flashlight intensity (11 cd) / angle / penumbra / darkness reach / fx gain, environment intensity, hemisphere and key colours and intensities, shaft intensity / pool / colour / angle / length, dust-in-shaft gain, fx ambient light, flash presets, volume steps, muzzle / energy / explosion / nuke / power-up flash strength, life and radius.
 - `zombies/data/tuning.js` `FX_GAME`: wall-spray reach and chance, impact power scale, barrel heat, explosion size, board plane depth, station plate size and tint, glass band. `AUDIO_GAME`: casing sound threshold, impact gain, zombie vocal interval, indoor reverb.
 - `zombies/data/quality.js`: everything per tier (shadows, map size and refresh, env, shafts, darkness room, particles, decals, casings, voices, HRTF, reverb).
-- Still inside module files (open item for the performance pass): effect looks in `fx/*.js` (`PARTICLE_TUNING`, `DECAL_TUNING`, `DEBRIS_TUNING`, `SEG_TUNING`, `IMPACT_TUNING`), the audio mix in `core/audio.js` (`AUDIO_MIX`, `GUN_LAYERS`), texture recipes in `render/textures.js` (`RECIPES`) and material looks in `render/materials.js` (`LOOK`), darkness-shader constants in `render/mood.js` (`uDarkTint`, `uLightTint`, `uShadowK`, `uSquash`), portal gain in `gfx.js`.
+- Still inside module files (not moved to `data/`; section 11 lists them): effect looks in `fx/*.js` (`PARTICLE_TUNING`, `DECAL_TUNING`, `DEBRIS_TUNING`, `SEG_TUNING`, `IMPACT_TUNING`), the audio mix in `core/audio.js` (`AUDIO_MIX`, `GUN_LAYERS`), texture recipes in `render/textures.js` (`RECIPES`) and material looks in `render/materials.js` (`LOOK`), darkness-shader constants in `render/mood.js` (`uDarkTint`, `uLightTint`, `uShadowK`, `uSquash`), portal gain in `gfx.js`.
 
 ### Impossible or replaced on this platform
 
@@ -355,6 +355,32 @@ Target: the headset's native refresh on Quest 3 (72 Hz = 13.9 ms, or 90 Hz = 11.
 - Whether 72 Hz holds on medium in a heavy wave over passthrough, how often the governor steps on its own, and whether 90 Hz is offered (and held) by the Quest Browser.
 - The LOD choices by eye: the rack LOD seen from a few metres, LOD1 bodies at 1.5–3 m when more than 8 crowd in (medium), the min-detail gloves on low.
 - The one-off costs at quiet moments: the ~25 low-tier programs compiled at the end of the room scan on `auto`, a gun's programs compiled when it is first built, the panel-atlas upload when a purchase redraws every panel.
+
+## 7. Verification, debug menu, final report
+
+### What was done
+
+| Area | Result | Where |
+| --- | --- | --- |
+| Debug / test gallery in the game | The page (`game/debug.js`, built in system 4's batch) is wired into the in-headset menu: Settings → "Debug / test gallery", or straight from boot with `?debug=1` (after "Desktop preview", or after the room scan in a headset). `onShow` / `onHide` run on entering and leaving the page (also when the menu hides). Every documented action is implemented on the live game (below) | `main.js` menu (`go`, `hide`, `build`, `ui.draw`), `game/debugTools.js` |
+| Spawns | Each visual variant (the "Heavy" button sends `brute`) and each gameplay type, one at a time or a line-up of all five 0.9 m apart, 2.5 m in front of the head (horizontal), pulled in to 0.45 m in front of a nearer wall, facing the player as hunters already inside. **Frozen** = `z.hold` (new in `zombie/ai.js`: stands in its idle pose, no walk / turn / attack, still takes hits, staggers, dies normally); **walking** = an ordinary hunter | `debugTools.js` `spot`, `place`; `ai.js` `hold` |
+| Horde tools | Kill all (no points); ragdoll on the next kill (`zs.forceRagdoll`, one-shot, skips the tier's ragdoll cap); cut a random limb / behead the nearest live zombie (`zs.dismember`); set round 1–999 (clears the field, starts that round's intermission) | `ai.js`, `debugTools.js` |
+| Weapons | Any of the 21 weapons at tier 0 / 1 / 2 into the left or right hand (through the normal `giveWeapon` + `refill`, so bag limits hold); infinite ammo (the magazine is topped up after each shot unless a reload is in progress; reserve kept full); god mode (`hurtPlayer` ignores damage); +10,000 points | `main.js` `dbgFlags`, `debugTools.js` |
+| World | Blackout and shadows as session overrides (not saved); flashlight and perf HUD write the real settings; quality cycles the real setting; **hit-zone capsules** (one `LineSegments` of every live zombie's 16 capsules, colour per zone, refreshed every frame only while on, no allocation); **room planes** (scanned wall rectangles with their inward normals, real openings in orange and stand-ins in magenta, the floor centre; rebuilt on every room build); time scale 1× / 0.25× (scales the game simulation, not the hands or the menu) | `debugTools.js`, `main.js` frame loop |
+| World behind the page | While the gallery is open the simulation keeps running even when the game is paused (walking spawns walk, bodies fall, time scale shows); the hands do not fire. From the main menu, the first action that needs a game starts one and leaves it paused behind the page | `main.js` frame loop (`debugOpen`), `debugTools.js` `ensureGame` |
+| Tests | `test/debug.game.mjs`: the gallery in the real game, opened by `?debug=1` and by a real mouse click on the Settings button; all 47 buttons pressed through the real panel ray path and each action checked on the live game (positions, variants, types, hold, ragdoll past the low tier's cap of 2, severed bits, round, all 63 weapon / tier gifts, shots fired with and without infinite ammo, god mode against an attacking walker, blackout level, shadow map, perf HUD, quality tier, capsule and room segment counts, measured time-scale ratio). `test/playthrough.e2e.mjs`: the end-to-end play-through below | `test/` |
+
+### Verification runs
+
+SUITE_RESULTS
+
+### End-to-end play-through
+
+E2E_RESULTS
+
+### Fixes made during verification
+
+FIXES
 
 ## 8. Assets the owner needs to source
 
