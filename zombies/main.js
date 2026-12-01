@@ -2,6 +2,7 @@
 // The dead come through the real doors and windows of your room; points buy guns, perks and upgrades off your walls.
 import * as THREE from 'three';
 import { makeRenderer, fitToWindow, xrSupport, startXR, Controllers, UIPanel, makePanel, roundRect, clamp } from '../lib/xrkit.js?v=3';
+import { QUALITY, QUALITY_ORDER } from './data/quality.js?v=3';
 import { WEAPONS, WI, WALL_ORDER, CRATE_PRICE, BENCH_PRICES, BENCH_MULT, AMMO_PRICE_FRAC, PERKS, POWERUPS, DROPS, POINTS, DIFFICULTY, FIRE, ZOMBIE_AI, MOOD, FX_GAME, AUDIO_GAME, roundSpec, pickType } from './data.js?v=3';
 import { parseRoom, fallbackRoom, virtualOpenings, layoutSlots, wallPanels } from './room.js?v=3';
 import { TEX, FOG, portalMaterial, merge } from './gfx.js?v=3';
@@ -19,6 +20,7 @@ import { textures } from './render/textures.js?v=3';
 import { createFx } from './fx/index.js?v=3';
 import { AudioEngine, createCompatSfx } from './core/audio.js?v=3';
 import { createEnvironment } from './room/environment.js?v=3';
+import { createRacks } from './room/racks.js?v=3';
 
 const MAXZ = 32, PLANK_HP = 3;
 const params = new URLSearchParams(location.search);
@@ -53,7 +55,7 @@ initQuality(renderer);
 // ---- lighting: a FIXED rig created once (changing the light count recompiles every lit material).
 // Dim cool fill + soft moonlight key (no shadow); the mood stack adds the weapon flashlight (shadow-casting SpotLight)
 // and one flash PointLight, plus the darkness over the real room ("Blackout").
-textures.configure({ quality: ctx.quality.name === 'low' ? 'low' : 'medium' }); setGunQuality(ctx.quality);
+textures.configure({ quality: ctx.quality.textures }); setGunQuality(ctx.quality); // texture resolution per tier (load / settings only)
 const hemi = new THREE.HemisphereLight(MOOD.hemiSky, MOOD.hemiGround, MOOD.hemiIntensity); scene.add(hemi);
 const keyLight = new THREE.DirectionalLight(MOOD.keyColor, MOOD.keyIntensity); keyLight.position.fromArray(MOOD.keyDir); scene.add(keyLight);
 const mood = new Mood(renderer, scene, camera, { flashlightIntensity: MOOD.flashlightIntensity, flashlightReach: MOOD.flashlightReach, flashlightAngle: MOOD.flashlightAngle, flashlightPenumbra: MOOD.flashlightPenumbra });
@@ -65,13 +67,31 @@ function applyEnvironment() { // decided at load and in the settings menu, never
   mood.setEnvironment(ctx.quality.env ? envTex : null, MOOD.envIntensity);
   hemi.intensity = ctx.quality.env ? MOOD.hemiIntensity : MOOD.hemiNoEnv;
 }
+function moodQ(q) { return { shadows: q.shadows ? q.shadowMap : 0, shadowEvery: q.shadowEvery, roomShadows: !!q.shadows, points: q.name === 'low' ? MOOD.flashPointsLow : MOOD.flashPoints }; }
 function applyMoodQuality() {
   const q = ctx.quality;
-  mood.setQuality({ shadows: q.shadows ? q.shadowMap : 0, shadowEvery: q.shadowEvery, roomShadows: !!q.shadows, shaftCards: q.shafts, points: q.name === 'low' ? MOOD.flashPointsLow : MOOD.flashPoints });
+  mood.setQuality({ ...moodQ(q), shaftCards: q.shafts });
   mood.setShafts({ pool: q.shafts > 0 ? MOOD.shaftPool : 0 });
   mood.setRoom(q.darknessRoom && roomPlanes ? roomPlanes : null);
 }
 let roomPlanes = null;
+// Pre-warm for the automatic governor: while the tier chosen on 'auto' is active, compile every shader program a step down
+// from it can switch to (lit materials without the flashlight shadow map, the darkness shader with fewer flash points / no
+// room shadows), so a mid-wave step links nothing. Each material keeps every program it has used, so the step just picks
+// the other one. Run after every room build and quality choice (new materials), at a moment that already hitches.
+// The mesh-level changes of a step (body LOD distance and count, glove / rack detail, shadow casters) need no new program.
+// root: only that subtree (a gun model built mid-game: weapon/rig.js calls ctx.fn.prewarm with it), lit by the scene.
+function prewarmGovernor(root = scene) {
+  if (settings.quality !== 'auto') return 0;
+  const i = QUALITY_ORDER.indexOf(ctx.quality.name); if (i <= 0) return 0;
+  const n0 = renderer.info.programs ? renderer.info.programs.length : 0;
+  const pool = (q) => (q.shafts > 0 ? MOOD.shaftPool : 0); // the shaft pools' opening count is a darkness-shader define
+  const cur = moodQ(ctx.quality); // the shadow-map size is no program change: keep the current map (no re-allocation)
+  for (let k = i - 1; k >= 0; k--) { const q = QUALITY[QUALITY_ORDER[k]], m = moodQ(q); if (m.shadows) m.shadows = cur.shadows; mood.setQuality(m); mood.setShafts({ pool: pool(q) }); renderer.compile(root, camera, scene); }
+  mood.setQuality(moodQ(ctx.quality)); mood.setShafts({ pool: pool(ctx.quality) }); renderer.compile(root, camera, scene);
+  return (renderer.info.programs ? renderer.info.programs.length : 0) - n0;
+}
+ctx.fn.prewarm = prewarmGovernor;
 
 // Preview-only backdrop (desktop / plain VR): passthrough replaces this on the headset.
 // Drawn before the darkness layers (no depth write, not tone mapped) so the blackout blends over it like over passthrough.
@@ -95,7 +115,7 @@ ctx.on('qualityChanged', (name, source) => { fx.setQuality(ctx.quality); env.set
 ctx.on('settingsChanged', (key) => {
   if (key === 'blackout') mood.setBlackout(settings.blackout, 0.6);
   if (key === 'volume') audio.setVolume(settings.volume);
-  if (key === 'quality') applyEnvironment(); // a choice made in the menu, not a governor step mid-wave
+  if (key === 'quality') { applyEnvironment(); textures.configure({ quality: ctx.quality.textures }); prewarmGovernor(); } // a choice made in the menu, not a governor step mid-wave
 });
 audio.setVolume(settings.volume);
 
@@ -152,11 +172,12 @@ const basis = (obj, right, n, x, y, z) => { obj.matrixAutoUpdate = false; obj.ma
 
 function buildRoom(walls, openings, info) {
   disposeTree(room); room.clear(); R.walls = []; R.openings = []; R.stations = []; R.info = info; R.ceil = 0; fx.clear(); R.pushPlanes = [];
+  const occ = []; // depth-only wall panels + floor, merged into ONE mesh below (one draw call per eye instead of one per panel)
   walls.forEach((w, wi) => {
     const n = V().set(w.nx, 0, w.nz), right = V().set(w.nz, 0, -w.nx), c = V().set(w.cx, 0, w.cz), { panels, H } = wallPanels(w, openings, wi);
-    const wg = new THREE.Group(); basis(wg, right, n, c.x, 0, c.z); room.add(wg);
+    const wg = new THREE.Object3D(); basis(wg, right, n, c.x, 0, c.z); // wall frame (not added: its panels go into the merged occluder)
     for (const p of panels) {
-      if (p.x1 - p.x0 < 0.002 || p.y1 - p.y0 < 0.002) continue; const m = new THREE.Mesh(new THREE.PlaneGeometry(p.x1 - p.x0, p.y1 - p.y0), occluderMat); m.position.set((p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2, 0); m.renderOrder = -10; m.frustumCulled = false; wg.add(m);
+      if (p.x1 - p.x0 < 0.002 || p.y1 - p.y0 < 0.002) continue; occ.push(new THREE.PlaneGeometry(p.x1 - p.x0, p.y1 - p.y0).translate((p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2, 0).applyMatrix4(wg.matrix));
       // the same solid panels keep held guns and hands out of the wall (openings stay open: the boards get their own planes)
       R.pushPlanes.push({ centre: V().copy(c).addScaledVector(right, (p.x0 + p.x1) / 2).setY((p.y0 + p.y1) / 2), normal: n, halfW: (p.x1 - p.x0) / 2, halfH: (p.y1 - p.y0) / 2, axis: right });
     }
@@ -165,8 +186,11 @@ function buildRoom(walls, openings, info) {
   if (!R.walls.length) R.ceil = 2.7;
   { // depth-only floor: corpses sinking away and anything below the real floor stay hidden (like the wall occluders)
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const w of walls) { x0 = Math.min(x0, w.cx); x1 = Math.max(x1, w.cx); z0 = Math.min(z0, w.cz); z1 = Math.max(z1, w.cz); }
-    const fl = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), occluderMat); fl.position.set(walls.length ? (x0 + x1) / 2 : 0, -0.002, walls.length ? (z0 + z1) / 2 : 0); fl.renderOrder = -10; fl.frustumCulled = false; room.add(fl);
-    R.pushPlanes.push({ centre: V().set(fl.position.x, 0, fl.position.z), normal: UP, halfW: 20, halfH: 20, axis: V().set(1, 0, 0) });
+    const fx0 = walls.length ? (x0 + x1) / 2 : 0, fz0 = walls.length ? (z0 + z1) / 2 : 0;
+    occ.push(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2).translate(fx0, -0.002, fz0));
+    R.pushPlanes.push({ centre: V().set(fx0, 0, fz0), normal: UP, halfW: 20, halfH: 20, axis: V().set(1, 0, 0) });
+    const om = new THREE.Mesh(merge(occ), occluderMat); om.name = 'wallOccluders'; om.renderOrder = -10; om.frustumCulled = false; room.add(om);
+    for (const g of occ) g.dispose();
   }
   for (const o of openings) {
     const wall = R.walls[o.wall], pos = V().copy(wall.c).addScaledVector(wall.right, o.u), g = new THREE.Group(); basis(g, wall.right, wall.n, pos.x, 0, pos.z); room.add(g);
@@ -197,6 +221,7 @@ function buildRoom(walls, openings, info) {
   roomLighting(walls);
   env.build(R); // yard, dressing, props (added to the scene, not `room`: env disposes the previous room's itself)
   ctx.emit('roomBuilt');
+  R.prewarmed = prewarmGovernor(); // programs a governor step can need, compiled now (a room build hitches anyway)
 }
 // Blackout planes, light shafts + pools at the openings, dust in the shafts, debris wall planes, reverb room size.
 const _sx = V(), _sy = V(), _sz = V(), _sc = V(), _sm = new THREE.Matrix4(), debrisPlanes = new Float32Array(32);
@@ -253,23 +278,49 @@ function wallHit(o, d, maxT = 60) {
 }
 
 // ---- wall stations: weapon buys, Mystery Crate, Overclock bench, perk dispensers
-// wall racks and the crate roll show weapon/models.js display guns: one draw call each, geometry + material shared
+// the crate roll shows weapon/models.js display guns (one draw call each, geometry + material shared); the wall racks are
+// merged per room by room/racks.js (one draw call per eye for all of them, cheap LOD on low/medium)
 const displayGun = (wi) => { const g = rig.displayGun(wi); for (const r of g.userData.shared) shared.add(r); return g; };
+const racks = createRacks({ parent: scene });
+// Station panels: each station draws into its own canvas (st.panel, never uploaded on its own); dirty() copies that canvas
+// into one atlas texture (texSubImage2D of the cell only), and every panel is a quad of ONE merged mesh: one draw call per
+// eye for all of them instead of one each.
+const PANEL = { w: 0.6, h: 0.42, ppm: 640, cols: 5 };
+const panelAtlas = (() => {
+  const pw = Math.round(PANEL.w * PANEL.ppm), ph = Math.round(PANEL.h * PANEL.ppm), rows = Math.ceil(WALL_ORDER.length / PANEL.cols);
+  const c = document.createElement('canvas'); c.width = pw * PANEL.cols; c.height = ph * rows;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, toneMapped: false }); mat.name = 'stationPanels';
+  shared.add(tex); shared.add(mat);
+  return { tex, mat, pw, ph, W: c.width, H: c.height, cell: (i) => new THREE.Vector2((i % PANEL.cols) * pw, (Math.floor(i / PANEL.cols)) * ph) };
+})();
 function buildStations(slots) {
-  const order = WALL_ORDER.slice(0, slots.length), plates = [];
+  const order = WALL_ORDER.slice(0, slots.length), plates = [], quads = [], rackList = [];
   order.forEach((key, i) => {
     const s = slots[i], [kind, id] = key.includes(':') ? key.split(':') : [key, ''], n = V().set(s.nx, 0, s.nz), right = V().set(s.nz, 0, -s.nx);
     const g = new THREE.Group(); basis(g, right, n, s.x + n.x * 0.012, s.y, s.z + n.z * 0.012); room.add(g);
-    const panel = uiPanel(makePanel(0.6, 0.42, 640, { transparent: true })); panel.mesh.position.z = 0.012; g.add(panel.mesh);
+    const panel = makePanel(PANEL.w, PANEL.h, PANEL.ppm, { transparent: true }), cell = panelAtlas.cell(i), A = panelAtlas;
+    panel.mesh.geometry.dispose(); panel.mesh.material.dispose(); panel.mesh = null; // drawn through the atlas quad below
+    panel.dirty = () => renderer.copyTextureToTexture(panel.tex, A.tex, null, cell);
+    const q = new THREE.PlaneGeometry(PANEL.w, PANEL.h), uv = q.attributes.uv; // cell in the atlas (flipY: canvas top = high v)
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, (cell.x + uv.getX(k) * A.pw) / A.W, (cell.y + uv.getY(k) * A.ph) / A.H);
+    quads.push(q.translate(0, 0, 0.012).applyMatrix4(g.matrix));
     // painted metal backing plate (all plates are merged into one mesh below: one draw call)
     plates.push(new THREE.BoxGeometry(FX_GAME.plateHalfW * 2, FX_GAME.plateHalfH * 2, 0.012).translate(0, 0, 0.002).applyMatrix4(g.matrix));
-    const st = { kind, id, wi: kind === 'w' ? WI[id] : -1, g, panel, pos: V().set(s.x + n.x * 0.1, s.y, s.z + n.z * 0.1), c: V().set(s.x, s.y, s.z), n, row: s.row, hot: 0, key: '', busy: 0, show: null };
-    if (kind === 'w') { st.show = displayGun(st.wi).clone(); st.show.position.set(0, -0.005, 0.06); g.add(st.show); }
+    const st = { kind, id, wi: kind === 'w' ? WI[id] : -1, g, panel, pos: V().set(s.x + n.x * 0.1, s.y, s.z + n.z * 0.1), c: V().set(s.x, s.y, s.z), n, row: s.row, hot: 0, key: '', busy: 0, rack: -1 };
+    if (kind === 'w') { // rack gun: placed like the old per-station display gun, then baked into the room's merged rack mesh
+      const show = displayGun(st.wi).clone(); show.position.set(0, -0.005, 0.06); g.add(show); g.updateMatrixWorld(true);
+      const mesh = show.children[0].children[0]; st.rack = rackList.length;
+      rackList.push({ id, matrix: mesh.matrixWorld.clone(), pivot: new THREE.Vector3().setFromMatrixPosition(show.matrixWorld), phase: st.pos.x });
+      g.remove(show);
+    }
     if (kind === 'crate') { const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.16), crateMat); box.position.set(0, -0.03, 0.08); box.castShadow = true; g.add(box); st.box = box; st.slot = new THREE.Group(); st.slot.position.set(0, 0.2, 0.1); g.add(st.slot); }
     if (kind === 'bench') { const b = new THREE.Mesh(merge([new THREE.BoxGeometry(0.34, 0.04, 0.14).translate(0, -0.02, 0.08), new THREE.BoxGeometry(0.1, 0.1, 0.1).translate(0, 0.05, 0.08), new THREE.CylinderGeometry(0.06, 0.06, 0.03, 12).rotateX(Math.PI / 2).translate(0, 0.05, 0.14)]), benchMat); b.position.y = 0.02; b.castShadow = true; g.add(b); st.box = b; }
     R.stations.push(st);
   });
   if (plates.length) { const pm = new THREE.Mesh(merge(plates), plateMat); pm.receiveShadow = true; room.add(pm); }
+  if (quads.length) { const pq = new THREE.Mesh(merge(quads), panelAtlas.mat); pq.name = 'stationPanels'; room.add(pq); R.panelMesh = pq; for (const q of quads) q.dispose(); } else R.panelMesh = null;
+  racks.build(rackList); R.racks = racks;
   R.stations.forEach(drawStation);
 }
 function stationOffer(st, h) { // -> {label, price, ok, why}
@@ -751,7 +802,6 @@ function updateStations(dt, t) {
   for (const st of R.stations) {
     const was = st.hot > 0; st.hot -= dt; if ((st.hot > 0) !== was || st.hot > 0) drawStation(st);
     if (st.hot > 0 && !shown) { shown = st; sh = hands.find((h) => h.target === st) || null; }
-    if (st.show) st.show.rotation.y = Math.sin(t * 0.8 + st.pos.x) * 0.12;
     if (st.busy > 0) { // crate roll: flick through guns, then hand one over
       st.busy -= dt; st.rollT -= dt;
       if (st.rollT <= 0) { st.rollT = 0.12; st.slot.clear(); const pool = WEAPONS.map((w, i) => i).filter((i) => WEAPONS[i].crate); const g = displayGun(st.busy <= 0.5 ? st.result : pick(pool)).clone(); st.slot.add(g); sfx.tone(500 + Math.random() * 600, 0.04, { gain: 0.15, pos: st.pos }); }
@@ -882,9 +932,8 @@ const menu = (() => {
       txt(c, 'Two hands: flick ↑ to free a hand, then squeeze GRIP on the other gun\'s fore-end. Blades need a real swing.', W / 2, 740, '500 23px system-ui,sans-serif', '#c9d0d8', 'center', W - 60);
     } else if (page === 'settings') {
       txt(c, 'SETTINGS', W / 2, 64, '900 56px system-ui,sans-serif', '#ff5a4a', 'center');
-      txt(c, `Running at ${ctx.quality.name}${settings.quality === 'auto' ? ' (auto)' : ''}. Render scale changes apply the next time you enter.`, W / 2, 638, '500 26px system-ui,sans-serif', '#c9d0d8', 'center', W - 80);
-      txt(c, 'Blackout dims your real room; the flashlight on your gun and muzzle flashes light it up.', W / 2, 676, '500 24px system-ui,sans-serif', '#8d949c', 'center', W - 80);
-      txt(c, 'Weighted guns trail heavy hands a little; 1:1 locks them to the controller (recoil stays).', W / 2, 710, '500 24px system-ui,sans-serif', '#8d949c', 'center', W - 80);
+      txt(c, `Running at ${ctx.quality.name}${settings.quality === 'auto' ? ' (auto)' : ''}${perf.hz ? `, ${perf.hz} Hz` : ''}. Render scale changes apply the next time you enter.`, W / 2, 704, '500 26px system-ui,sans-serif', '#c9d0d8', 'center', W - 80);
+      txt(c, 'Blackout dims your real room. 90 Hz is smoother but leaves less time per frame (auto quality steps down sooner).', W / 2, 738, '500 23px system-ui,sans-serif', '#8d949c', 'center', W - 80);
     } else if (page === 'howto') {
       txt(c, 'HOW IT WORKS', W / 2, 60, '900 56px system-ui,sans-serif', '#ff5a4a', 'center');
       const rows = [
@@ -930,6 +979,7 @@ const menu = (() => {
       B.push(btn(Rx, 440, bw, () => `Weapon weight: ${settings.weight === 'weighted' ? 'Weighted' : '1:1'}`, () => { settings.cycle('weight'); }, null, 28));
       B.push(btn(L, 522, bw, () => `Body: ${settings.arms === 'arms' ? 'Hands + arms' : 'Hands only'}`, () => { settings.cycle('arms'); }, null, 28));
       B.push(btn(Rx, 522, bw, () => `Floor: ${settings.floor}`, () => { settings.cycle('floor'); }, null, 28));
+      B.push(btn(L, 604, bw, () => `Refresh rate: ${settings.refresh} Hz`, () => { settings.cycle('refresh'); }, null, 28));
       B.push(btn(60, H - 100, 260, '← BACK', () => go(G.paused ? 'pause' : 'main'), null, 26));
     } else {
       B.push(btn(60, H - 100, 260, '← BACK', () => go(G.paused ? 'pause' : 'main'), null, 26));
@@ -1022,6 +1072,7 @@ function readInput() {
 }
 let lastT = 0;
 renderer.setAnimationLoop((now, frame) => {
+  const cpu0 = performance.now(); // main-thread cost of this frame (game JS + render submission) for the perf HUD
   const t = now / 1000, raw = lastT ? t - lastT : 0.016, dt = Math.min(0.05, raw || 0.016); lastT = t; G.t = t;
   time.t = t; time.dt = dt; if ((G.state === 'wave' || G.state === 'intermission') && !G.paused) time.game += dt; // game seconds stand still while paused or in a menu
   const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; camera.updateMatrixWorld();
@@ -1044,11 +1095,12 @@ renderer.setAnimationLoop((now, frame) => {
   }
   if (banner.mesh.visible && (bannerGame ? time.game : t) > bannerUntil) banner.mesh.visible = false;
   env.update(dt, t); // yard lamps / fog, dressing, props, ambience phase + boards (also in the menu)
+  racks.update(t, headPos, ctx.quality); // rack sway time, full-detail swap of the nearest rack (low / medium)
   updateLighting(dt); updatePerfHud(t);
   env.cull(renderer.xr.isPresenting ? renderer.xr.getCamera() : camera); // no opening near the view: the yard is skipped
   zs.render(renderer); // dirty bone rows and instance lists go to the GPU
   renderer.render(scene, camera);
-  qualityFrame(raw);
+  qualityFrame(raw, performance.now() - cpu0);
 });
 
 // The weapon flashlight rides on the gun in the main hand (right when connected; the other hand when the main hand
@@ -1076,10 +1128,12 @@ let perfT = 0;
 function updatePerfHud(t) {
   perfHud.mesh.visible = settings.perfHud; if (!settings.perfHud || t < perfT) return; perfT = t + 0.25; perf.refresh();
   const c = perfHud.ctx, W = perfHud.w, H = perfHud.h; c.clearRect(0, 0, W, H); c.fillStyle = 'rgba(6,8,10,0.78)'; roundRect(c, 0, 0, W, H, 18); c.fill();
-  c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = '700 30px ui-monospace,monospace';
-  c.fillStyle = perf.mean > perf.budget * 1.05 ? '#ff7a66' : '#8fd6a0'; c.fillText(`${perf.tier.toUpperCase()}${perf.auto ? ' auto' : ''}${perf.stepped ? ' -' + perf.stepped : ''}   ${perf.mean.toFixed(1)} ms  p95 ${perf.p95.toFixed(1)}  (${perf.budget.toFixed(1)})`, 16, 36, W - 32);
-  c.fillStyle = '#d5dbe2'; c.fillText(`${perf.calls} calls   ${(perf.tris / 1000).toFixed(1)}k tris   ${zs.alive} zombies`, 16, 84, W - 32);
-  c.fillStyle = '#8d949c'; c.font = '500 24px ui-monospace,monospace'; c.fillText(`fx ${fx.solid.live}+${fx.glow.live}  voices ${audio.stats.voices}`, 16, 128, W - 32);
+  c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = '700 28px ui-monospace,monospace';
+  // frame interval (what the headset shows) against the refresh budget; cpu = main-thread ms of the frame callback
+  c.fillStyle = perf.mean > perf.budget * 1.05 ? '#ff7a66' : '#8fd6a0'; c.fillText(`${perf.tier.toUpperCase()}${perf.auto ? ' auto' : ''}${perf.stepped ? ' -' + perf.stepped : ''} ${perf.hz ? perf.hz + 'Hz' : ''}  frame ${perf.mean.toFixed(1)} p95 ${perf.p95.toFixed(1)} / ${perf.budget.toFixed(1)} ms`, 16, 30, W - 32);
+  c.fillStyle = perf.cpu > perf.budget * 0.7 ? '#ffd166' : '#d5dbe2'; c.fillText(`cpu ${perf.cpu.toFixed(1)} p95 ${perf.cpuP95.toFixed(1)} ms   ${perf.calls} calls  ${(perf.tris / 1000).toFixed(0)}k tris`, 16, 74, W - 32);
+  c.fillStyle = perf.links ? '#ffb38a' : '#8d949c'; c.font = '500 24px ui-monospace,monospace';
+  c.fillText(`${zs.alive} zombies  fx ${fx.solid.live}+${fx.glow.live}  voices ${audio.stats.voices}  programs ${perf.programs} (+${perf.links} linked)`, 16, 118, W - 32);
   perfHud.dirty();
 }
 
@@ -1089,21 +1143,21 @@ function updatePerfHud(t) {
 const overlay = document.getElementById('overlay'), statusEl = document.getElementById('status');
 // The page <select>s and the in-headset menu both write the persisted settings; the page follows any change.
 const sel = (id) => document.getElementById(id);
-const selDiff = sel('opt-diff'), selDot = sel('opt-dot'), selQuality = sel('opt-quality'), selBlack = sel('opt-blackout'), selLight = sel('opt-flashlight'), selFlash = sel('opt-flash'), selHud = sel('opt-perfhud'), selVol = sel('opt-volume'), selReload = sel('opt-reload'), selWeight = sel('opt-weight'), selArms = sel('opt-arms');
+const selDiff = sel('opt-diff'), selDot = sel('opt-dot'), selQuality = sel('opt-quality'), selBlack = sel('opt-blackout'), selLight = sel('opt-flashlight'), selFlash = sel('opt-flash'), selHud = sel('opt-perfhud'), selVol = sel('opt-volume'), selReload = sel('opt-reload'), selWeight = sel('opt-weight'), selArms = sel('opt-arms'), selRefresh = sel('opt-refresh');
 function syncPage() {
   selDiff.value = settings.difficulty; selDot.value = settings.aimDot ? 'on' : 'off'; if (selQuality) selQuality.value = settings.quality;
   if (selBlack) selBlack.value = String(nearest(BLACKOUT_VALUES, settings.blackout)); if (selLight) selLight.value = settings.flashlight ? 'on' : 'off';
   if (selFlash) selFlash.value = String(nearest(MOOD.flashPresets, settings.flash)); if (selHud) selHud.value = settings.perfHud ? 'on' : 'off';
   if (selVol) selVol.value = String(nearest(MOOD.volumeSteps, settings.volume));
-  if (selReload) selReload.value = settings.reload; if (selWeight) selWeight.value = settings.weight; if (selArms) selArms.value = settings.arms;
+  if (selReload) selReload.value = settings.reload; if (selWeight) selWeight.value = settings.weight; if (selArms) selArms.value = settings.arms; if (selRefresh) selRefresh.value = settings.refresh;
 }
 function readOptions() {
   settings.set('difficulty', selDiff.value); settings.set('aimDot', selDot.value); if (selQuality) settings.set('quality', selQuality.value); opt.depth = sel('opt-depth').value === 'on';
   if (selBlack) settings.set('blackout', BLACKOUT_VALUES[+selBlack.value]); if (selLight) settings.set('flashlight', selLight.value); if (selFlash) settings.set('flash', MOOD.flashPresets[+selFlash.value]);
   if (selHud) settings.set('perfHud', selHud.value); if (selVol) settings.set('volume', MOOD.volumeSteps[+selVol.value]);
-  if (selReload) settings.set('reload', selReload.value); if (selWeight) settings.set('weight', selWeight.value); if (selArms) settings.set('arms', selArms.value);
+  if (selReload) settings.set('reload', selReload.value); if (selWeight) settings.set('weight', selWeight.value); if (selArms) settings.set('arms', selArms.value); if (selRefresh) settings.set('refresh', selRefresh.value);
 }
-for (const e of [selDiff, selDot, selQuality, selBlack, selLight, selFlash, selHud, selVol, selReload, selWeight, selArms]) if (e) e.addEventListener('change', readOptions);
+for (const e of [selDiff, selDot, selQuality, selBlack, selLight, selFlash, selHud, selVol, selReload, selWeight, selArms, selRefresh]) if (e) e.addEventListener('change', readOptions);
 ctx.on('settingsChanged', syncPage); syncPage();
 function clearHands() {
   stopAllLoops();

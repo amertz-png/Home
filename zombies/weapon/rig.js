@@ -48,15 +48,19 @@ const HINTS = {
 };
 
 export function createWeaponRig(scene) {
-  // Hand detail follows the quality tier chosen in the menu / at session start (never a governor step mid-wave: a rebuild
-  // compiles the glove material again).
+  // The glove material (1 or 3 triplanar samples) follows the quality tier chosen in the menu / at session start (a rebuild
+  // compiles the glove material again). The mesh detail (quality.handDetail) is a geometry swap, so a governor step mid-wave
+  // lowers it too; the levels below the current one are built ahead (session start) so that step never builds geometry.
   let hands3d = null, handsLow = null;
+  const DETAILS = ['high', 'low', 'min'];
   function makeHands() {
-    const low = ctx.quality.name === 'low'; if (hands3d && low === handsLow) return;
-    if (hands3d) hands3d.dispose(); handsLow = low; hands3d = createHands(scene, { quality: ctx.quality }); hands3d.setMode(ctx.settings.arms);
+    const low = ctx.quality.name === 'low';
+    if (!hands3d || low !== handsLow) { if (hands3d) hands3d.dispose(); handsLow = low; hands3d = createHands(scene, { quality: ctx.quality }); hands3d.setMode(ctx.settings.arms); }
+    hands3d.setDetail(ctx.quality.handDetail); hands3d.prepare(DETAILS.slice(Math.max(0, DETAILS.indexOf(ctx.quality.handDetail))));
   }
   makeHands();
   ctx.on('settingsChanged', (k) => { if (k === 'arms') hands3d.setMode(ctx.settings.arms); if (k === 'quality') makeHands(); });
+  ctx.on('qualityChanged', (name, source) => { if (source === 'governor') hands3d.setDetail(ctx.quality.handDetail); });
   ctx.on('sessionStart', makeHands);
 
   const handInput = { head: { position: V(), quaternion: Q() }, left: null, right: null, planes: null };
@@ -103,6 +107,7 @@ export function createWeaponRig(scene) {
     const w = WEAPONS[it.wi], key = it.wi * 4 + it.tier; let m = h.models.get(key);
     if (!m) {
       m = buildGun(w.id, it.tier); m.userData.rigInfo = rigInfo(m, w); h.models.set(key, m);
+      if (ctx.fn.prewarm) ctx.fn.prewarm(m); // its programs for the tiers a governor step can reach (main.js)
       for (let t = 0; t < it.tier; t++) { const lo = h.models.get(it.wi * 4 + t); if (lo) { lo.removeFromParent(); disposeGun(lo); h.models.delete(it.wi * 4 + t); } } // tiers never go down
     }
     if (m.parent !== h.root) h.root.add(m);
@@ -486,7 +491,7 @@ export function createWeaponRig(scene) {
       if (h.gun && w && w.kind === 'melee') h.gun.visible = !h.bladeHidden;
       if (carry) {
         let sp = h.spares.get(carry.wi);
-        if (sp === undefined) { sp = buildSpareMag(WEAPONS[carry.wi].id); if (sp) { sp.userData.wi = carry.wi; scene.add(sp); } h.spares.set(carry.wi, sp); }
+        if (sp === undefined) { sp = buildSpareMag(WEAPONS[carry.wi].id); if (sp) { sp.userData.wi = carry.wi; scene.add(sp); if (ctx.fn.prewarm) ctx.fn.prewarm(sp); } h.spares.set(carry.wi, sp); }
         if (sp && hands3d.holdPose(side, GUN_HOLD.mag, h.src, _hp, _hq)) { sp.position.copy(_hp); sp.quaternion.copy(_hq); sp.visible = true; sp.updateMatrixWorld(true); h.spare = sp; hands3d.setPose(side, GUN_HOLD.mag); hands3d.attach(side, sp); continue; }
       }
       if (h.racking && h.racking.gun) { const ra = rackAnchor(h.racking); if (ra) { hands3d.setPose(side, GUN_HOLD.rack); hands3d.attach(side, ra); continue; } }

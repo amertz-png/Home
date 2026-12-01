@@ -7,10 +7,12 @@
 //                          change. source is 'governor' for the automatic step-down (mid-round: listeners should skip
 //                          anything that recompiles shaders), otherwise undefined.
 //   prepareSession()       call just before requesting an XR session (render scale can only change then).
-//   attachSession(session) call once the session runs: requests the target refresh rate, reads the frame budget.
-//   qualityFrame(dtRaw)    once per frame after renderer.render(), with the unclamped frame delta in seconds.
+//   attachSession(session) call once the session runs: requests the refresh rate from settings.refresh (72 or 90 Hz,
+//                          when the browser lists it; changing the setting mid-session asks again), reads the frame budget.
+//   qualityFrame(dtRaw, cpuMs) once per frame after renderer.render(), with the unclamped frame delta in seconds and the
+//                          main-thread milliseconds the frame callback took (JS + GL submission, measured by the caller).
 //   perf                   monitor read-out; call perf.refresh() (a few times a second at most) before reading
-//                          mean / p95 / worst / fps. calls, tris, last and budget are live.
+//                          mean / p95 / worst / fps / cpu / cpuP95. calls, tris, programs, links, hz, last and budget are live.
 //
 // The user's choice lives in settings.quality ('auto' or a tier name). Changing that setting re-resolves the tier.
 // On 'auto' the governor steps down one tier whenever the mean frame time of a 3-second window of play is more than
@@ -24,22 +26,29 @@ const live = Object.assign({}, QUALITY[PERF.autoDesktop]);
 ctx.quality = live;
 
 const ring = new Float32Array(PERF.window), sorted = new Float32Array(PERF.window); // frame deltas in ms
-let renderer = null, session = null, ringN = 0, ringK = 0, accMs = 0, accN = 0, stepped = 0;
+const cpuRing = new Float32Array(PERF.window);                                         // frame-callback CPU ms
+let renderer = null, session = null, ringN = 0, ringK = 0, accMs = 0, accN = 0, stepped = 0, lastPrograms = 0;
 
 export const perf = {
   tier: live.name,                    // active tier name
   auto: true,                         // settings.quality === 'auto'
   stepped: 0,                         // tiers the governor has dropped since the setting was last chosen
   budget: 1000 / PERF.fallbackHz,     // display frame period in ms
-  last: 0, calls: 0, tris: 0,         // last frame: delta ms, draw calls, triangles (both eyes in XR)
-  mean: 0, p95: 0, worst: 0, fps: 0,  // over the last PERF.window frames, filled by refresh()
+  last: 0, calls: 0, tris: 0,         // last frame: delta ms, draw calls, triangles (both eyes in XR, shadow pass included)
+  mean: 0, p95: 0, worst: 0, fps: 0,  // frame interval over the last PERF.window frames, filled by refresh()
+  cpu: 0, cpuP95: 0,                  // main-thread ms inside the frame callback (game JS + render submission), same window
+  programs: 0, links: 0,              // shader programs alive; programs linked since the session (or the page) started
+  hz: 0,                              // refresh rate the session reports (0 outside a session)
   frames: 0,
   refresh() {
     if (!ringN) return perf;
-    sorted.set(ring); sorted.sort();  // unused slots are 0 and sort to the front
     const base = sorted.length - ringN; let sum = 0;
+    sorted.set(ring); sorted.sort();  // unused slots are 0 and sort to the front
     for (let i = base; i < sorted.length; i++) sum += sorted[i];
     perf.mean = sum / ringN; perf.worst = sorted[sorted.length - 1]; perf.p95 = sorted[base + Math.floor(0.95 * (ringN - 1))]; perf.fps = perf.mean > 0 ? 1000 / perf.mean : 0;
+    sorted.set(cpuRing); sorted.sort(); sum = 0;
+    for (let i = base; i < sorted.length; i++) sum += sorted[i];
+    perf.cpu = sum / ringN; perf.cpuP95 = sorted[base + Math.floor(0.95 * (ringN - 1))];
     return perf;
   },
 };
@@ -71,30 +80,50 @@ export function setTier(name, source) {
 }
 export function initQuality(r) {
   renderer = r; setTier(resolveTier());
-  ctx.on('settingsChanged', (key) => { if (key === 'quality') { stepped = 0; accMs = 0; accN = 0; setTier(resolveTier()); } });
+  ctx.on('settingsChanged', (key) => {
+    if (key === 'quality') { stepped = 0; accMs = 0; accN = 0; setTier(resolveTier()); }
+    if (key === 'refresh' && session) requestRate(session);
+  });
   return live;
 }
 export function prepareSession() { applyRenderer(); }
-function readBudget() { perf.budget = 1000 / (session && session.frameRate > 0 ? session.frameRate : PERF.fallbackHz); }
+function readBudget() {
+  const hz = session && session.frameRate > 0 ? session.frameRate : 0;
+  perf.hz = hz; perf.budget = 1000 / (hz || PERF.fallbackHz); accMs = 0; accN = 0; // a new rate starts a new governor window
+}
+// The rate in settings.refresh when the session lists it, else PERF.targetHz when listed, else whatever the session runs at.
+export function wantedRate(rates) {
+  const want = Number(settings.refresh) || PERF.targetHz; let has = false, hasDef = false;
+  if (rates) for (let i = 0; i < rates.length; i++) { if (rates[i] === want) has = true; if (rates[i] === PERF.targetHz) hasDef = true; }
+  return has ? want : hasDef ? PERF.targetHz : 0;
+}
+function requestRate(s) {
+  const hz = wantedRate(s.supportedFrameRates);
+  if (hz && s.updateTargetFrameRate && s.frameRate !== hz) { try { s.updateTargetFrameRate(hz).then(readBudget, () => {}); } catch { /* not supported after all */ } }
+}
 export function attachSession(s) {
-  session = s; accMs = 0; accN = 0; ringN = 0; ringK = 0; ring.fill(0); readBudget();
-  s.addEventListener('end', () => { if (session === s) session = null; });
+  session = s; accMs = 0; accN = 0; ringN = 0; ringK = 0; ring.fill(0); cpuRing.fill(0); readBudget();
+  perf.links = 0; lastPrograms = renderer && renderer.info.programs ? renderer.info.programs.length : 0;
+  s.addEventListener('end', () => { if (session === s) { session = null; perf.hz = 0; } });
   s.addEventListener('frameratechange', readBudget);
-  const rates = s.supportedFrameRates; let ok = false;
-  if (rates) for (let i = 0; i < rates.length; i++) if (rates[i] === PERF.targetHz) ok = true;
-  if (ok && s.updateTargetFrameRate && s.frameRate !== PERF.targetHz) { try { s.updateTargetFrameRate(PERF.targetHz).then(readBudget, () => {}); } catch { /* not supported after all */ } }
+  requestRate(s);
   applyRenderer();
 }
+
 function stepDown() {
   const i = QUALITY_ORDER.indexOf(live.name); if (i <= 0) return;
   stepped++; setTier(QUALITY_ORDER[i - 1], 'governor');
   if (ctx.fn.say) ctx.fn.say('PERFORMANCE', `Quality lowered to ${live.name} to keep the frame rate`, 2.5, '#ffd166');
 }
-export function qualityFrame(dtRaw) {
+export function qualityFrame(dtRaw, cpuMs = 0) {
   const ms = dtRaw * 1000;
-  ring[ringK] = ms; ringK = (ringK + 1) % ring.length; if (ringN < ring.length) ringN++;
+  ring[ringK] = ms; cpuRing[ringK] = cpuMs; ringK = (ringK + 1) % ring.length; if (ringN < ring.length) ringN++;
   perf.last = ms; perf.frames++;
-  if (renderer) { const info = renderer.info.render; perf.calls = info.calls; perf.tris = info.triangles; }
+  if (renderer) {
+    const info = renderer.info.render; perf.calls = info.calls; perf.tris = info.triangles;
+    const n = renderer.info.programs ? renderer.info.programs.length : 0; // three.js creates a program only when it links one
+    if (n > lastPrograms) perf.links += n - lastPrograms; lastPrograms = n; perf.programs = n;
+  }
   // governor: only while a headset session is running a round, and only on 'auto'
   const G = ctx.G;
   if (!session || settings.quality !== 'auto' || !G || G.paused || (G.state !== 'wave' && G.state !== 'intermission')) { accMs = 0; accN = 0; return; }

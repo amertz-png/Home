@@ -28,7 +28,12 @@ export const QUALITY = {
     reverb: 0,            // convolution reverb send: 0 off, 1 on
     animLodNear: 4,       // metres within which zombies animate every frame
     animLodFarHz: 15,     // animation rate for zombies beyond animLodNear
-    bodyLod: 4,           // metres at which a zombie switches to the low-detail body
+    bodyLod: 3,           // metres at which a zombie switches to the low-detail body
+    lod0Max: 4,           // most zombies drawn with the full body at once (the nearest; the rest use LOD1)
+    lod1Shadow: 0,        // LOD1 bodies, gear and gibs cast flashlight shadows too (0: only the full-detail bodies)
+    handDetail: 'min',    // glove + sleeve mesh detail: 'high' | 'low' | 'min' (a geometry swap: a governor step changes it too)
+    rackDetail: 0,        // wall-rack guns: 0 = cheap display LOD (~600 triangles each), 1 = full display model
+    textures: 'low',      // procedural texture resolution: 'low' 256, 'medium' 512, 'high' 1024 (load / settings only)
   },
   // Quest 3 default: 1024 flashlight shadow refreshed every 2nd frame
   medium: {
@@ -54,7 +59,12 @@ export const QUALITY = {
     reverb: 1,            // convolution reverb send: 0 off, 1 on
     animLodNear: 6,       // metres within which zombies animate every frame
     animLodFarHz: 20,     // animation rate for zombies beyond animLodNear
-    bodyLod: 6,           // metres at which a zombie switches to the low-detail body
+    bodyLod: 4.5,         // metres at which a zombie switches to the low-detail body
+    lod0Max: 8,           // most zombies drawn with the full body at once (the nearest; the rest use LOD1)
+    lod1Shadow: 0,        // LOD1 bodies, gear and gibs cast flashlight shadows too (0: only the full-detail bodies)
+    handDetail: 'low',    // glove + sleeve mesh detail: 'high' | 'low' | 'min' (a geometry swap: a governor step changes it too)
+    rackDetail: 0,        // wall-rack guns: 0 = cheap display LOD (~600 triangles each), 1 = full display model
+    textures: 'medium',   // procedural texture resolution: 'low' 256, 'medium' 512, 'high' 1024 (load / settings only)
   },
   // desktop default: more zombies, particles and decals
   high: {
@@ -81,6 +91,11 @@ export const QUALITY = {
     animLodNear: 8,       // metres within which zombies animate every frame
     animLodFarHz: 30,     // animation rate for zombies beyond animLodNear
     bodyLod: 9,           // metres at which a zombie switches to the low-detail body
+    lod0Max: 12,          // most zombies drawn with the full body at once (the nearest; the rest use LOD1)
+    lod1Shadow: 1,        // LOD1 bodies, gear and gibs cast flashlight shadows too (0: only the full-detail bodies)
+    handDetail: 'high',   // glove + sleeve mesh detail: 'high' | 'low' | 'min' (a geometry swap: a governor step changes it too)
+    rackDetail: 1,        // wall-rack guns: 0 = cheap display LOD (~600 triangles each), 1 = full display model
+    textures: 'medium',   // procedural texture resolution: 'low' 256, 'medium' 512, 'high' 1024 (load / settings only)
   },
   // everything on, 1.2 render scale
   ultra: {
@@ -107,6 +122,11 @@ export const QUALITY = {
     animLodNear: 12,      // metres within which zombies animate every frame
     animLodFarHz: 36,     // animation rate for zombies beyond animLodNear
     bodyLod: 14,          // metres at which a zombie switches to the low-detail body
+    lod0Max: 32,          // most zombies drawn with the full body at once (the nearest; the rest use LOD1)
+    lod1Shadow: 1,        // LOD1 bodies, gear and gibs cast flashlight shadows too (0: only the full-detail bodies)
+    handDetail: 'high',   // glove + sleeve mesh detail: 'high' | 'low' | 'min' (a geometry swap: a governor step changes it too)
+    rackDetail: 1,        // wall-rack guns: 0 = cheap display LOD (~600 triangles each), 1 = full display model
+    textures: 'high',     // procedural texture resolution: 'low' 256, 'medium' 512, 'high' 1024 (load / settings only)
   },
 };
 
@@ -114,7 +134,7 @@ export const QUALITY = {
 export const PERF = {
   autoHeadset: 'medium',   // tier 'auto' resolves to on Quest-class browsers
   autoDesktop: 'high',     // tier 'auto' resolves to everywhere else
-  targetHz: 72,            // refresh rate requested from the headset when it offers a choice
+  targetHz: 72,            // refresh rate requested from the headset when it offers a choice (settings.refresh overrides: '72' | '90')
   fallbackHz: 72,          // frame-rate budget assumed when the session does not report one
   window: 180,             // frames kept by the frame-time monitor
   governSeconds: 3,        // length of the averaging window the governor judges

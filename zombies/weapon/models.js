@@ -32,13 +32,15 @@
 //       userData = { weaponId, part, triangles, drawCalls }.
 //   buildDisplayGun(weaponId) -> Mesh   baked rest pose, ONE draw call (vertex colours + per-vertex metalness/roughness/emissive,
 //       one material shared by every display gun). Gun space, real size: place it on the rack yourself.
+//   displayGeometry(weaponId, lod) -> BufferGeometry   the baked display geometry (lod: the cheap rack LOD, ~600 triangles)
+//   rackMaterial()                      a display material with a per-rack sway + hide in the vertex shader (room/racks.js)
 //   disposeGun(gun, { geometry = false } = {})   frees the gun's materials and bone texture (geometry is cached per weapon id
 //       and shared by every build; pass geometry: true to free that too).
 //   setGunQuality(q)                    q.name === 'low' -> 1 triplanar sample (affects guns built afterwards).
 //   loadGunGlb(weaponId, url, opts?) -> Promise<Group>   maps a glTF onto the same parts/anchors/applyPartState API (see below).
-//   gunStats(weaponId) -> { triangles, drawCalls, materials, parts, spareTriangles, displayTriangles }
+//   gunStats(weaponId) -> { triangles, drawCalls, materials, parts, spareTriangles, displayTriangles, displayLodTriangles }
 //   GUN_IDS                             the 21 weapon ids that have recipes.
-//   gunPieces(weaponId)                 debug: triangles per recipe piece, heaviest first (for keeping inside the budget).
+//   gunPieces(weaponId, lod)            debug: triangles per recipe piece, heaviest first (for keeping inside the budget).
 //
 // Rules kept: no per-frame allocation in applyPartState; opaque surfaces only (glow parts are opaque unlit colour, alpha 1);
 // no lights; no THREE.AdditiveBlending; tunables in data/gunModels.js.
@@ -142,14 +144,28 @@ function axisWear(geo, axis, level, flat) {
 // gain), heat (number, or [u0, u1] ramp: 0 at u0 -> 1 at u1), ch (glow channel 0 glow, 1 charge, 2 heat, 3 always on),
 // blend { a, b, p0, p1 } (skin between two parts along p0 -> p1, gun space) }.
 class Builder {
-  constructor(id) {
+  constructor(id, lod = false) {
     this.id = id; this.pieces = []; this.parts = { body: { parent: null, pivot: [0, 0, 0] } }; this.order = ['body'];
     this.cur = { m: 'metal', c: 0xffffff, p: 'body' };
+    this.lod = lod ? GUN_COMMON.displayLod : null; // cheap display LOD: coarser primitives, small pieces dropped
+  }
+  _pts(pts) { // LOD: outlines with many points (circles, fluted cylinders) thinned to outlinePts
+    const L = this.lod; if (!L || pts.length <= L.outlinePts) return pts;
+    const out = [], n = L.outlinePts; for (let i = 0; i < n; i++) out.push(pts[Math.floor((i * pts.length) / n)]); return out;
+  }
+  _holes(h) { return h && this.lod ? (h.length > 1 ? null : h.map((x) => this._pts(x))) : h; } // LOD: a plate with several holes (barrel clamps, vents) goes solid
+  _ext(o, bv) { // ExtrudeGeometry options (LOD: no bevel, one segment per rounded corner)
+    const L = this.lod;
+    return L ? { bevelEnabled: false, curveSegments: 1, steps: 1 } : { bevelEnabled: bv > 0, bevelThickness: bv, bevelSize: bv, bevelOffset: -bv, bevelSegments: o.bs || 1, curveSegments: o.cs || 2, steps: 1 };
   }
   part(name, parent, pivot) { this.parts[name] = { parent: parent || 'body', pivot }; this.order.push(name); return this; }
   use(m, c, p) { this.cur.m = m; if (c != null) this.cur.c = c; if (p) this.cur.p = p; return this; }
   add(geo, o = {}, axis) {
     if (o.tf) applyTf(geo, o.tf);
+    if (this.lod) { // LOD: small details are not worth their triangles at rack distance
+      geo.computeBoundingBox(); const b = geo.boundingBox, sz = Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
+      if (sz < (axis === 'flat' ? this.lod.rboxMin : this.lod.minSize)) { geo.dispose(); return this; }
+    }
     const g = cleanAndCrease(geo, GUN_COMMON.crease), m = o.m || this.cur.m;
     let ax = null;
     if (axis && axis.isVector3) { ax = axis.clone(); if (o.tf) ax.applyMatrix3(new THREE.Matrix3().setFromMatrix4(o.tf)).normalize(); }
@@ -167,29 +183,34 @@ class Builder {
   /** side profile pts [[u, v, cornerRadius?]...] extruded across X (thickness w, centred on o.x) */
   side(pts, w, o = {}) {
     const bv = o.bv != null ? o.bv : Math.min(0.0015, w * 0.22), depth = Math.max(2e-5, w - 2 * bv);
-    const geo = new THREE.ExtrudeGeometry(makeShape(pts, o.holes), { depth, bevelEnabled: bv > 0, bevelThickness: bv, bevelSize: bv, bevelOffset: -bv, bevelSegments: o.bs || 1, curveSegments: o.cs || 2, steps: 1 });
-    geo.applyMatrix4(M_SIDE); geo.translate((o.x || 0) - depth / 2, 0, 0);
+    const geo = new THREE.ExtrudeGeometry(makeShape(this._pts(pts), this._holes(o.holes)), { depth: this.lod ? w : depth, ...this._ext(o, bv) });
+    geo.applyMatrix4(M_SIDE); if (this.lod) geo.translate(-bv, 0, 0); geo.translate((o.x || 0) - depth / 2, 0, 0);
     return this.add(geo, o, AX_X);
   }
   /** front section pts [[x, y, r?]...] (+ o.y) extruded along the barrel from u0 to u1 */
   sect(pts, u0, u1, o = {}) {
     const len = u1 - u0, bv = o.bv != null ? o.bv : Math.min(0.0012, len * 0.2), depth = Math.max(2e-5, len - 2 * bv);
-    const geo = new THREE.ExtrudeGeometry(makeShape(pts, o.holes), { depth, bevelEnabled: bv > 0, bevelThickness: bv, bevelSize: bv, bevelOffset: -bv, bevelSegments: o.bs || 1, curveSegments: o.cs || 2, steps: 1 });
-    geo.translate(0, o.y || 0, -u1 + bv);
+    const geo = new THREE.ExtrudeGeometry(makeShape(this._pts(pts), this._holes(o.holes)), { depth: this.lod ? len : depth, ...this._ext(o, bv) });
+    geo.translate(0, o.y || 0, -u1 + (this.lod ? 0 : bv));
     return this.add(geo, o, AX_Z);
   }
   /** top view pts [[u, x, r?]...] extruded vertically from y0 to y1 */
   plan(pts, y0, y1, o = {}) {
     const h = y1 - y0, bv = o.bv != null ? o.bv : Math.min(0.0012, h * 0.22), depth = Math.max(2e-5, h - 2 * bv);
     const flip = pts.map(([u, x, r]) => [u, -x, r]), holes = o.holes ? o.holes.map((hl) => hl.map(([u, x, r]) => [u, -x, r])) : null;
-    const geo = new THREE.ExtrudeGeometry(makeShape(flip, holes), { depth, bevelEnabled: bv > 0, bevelThickness: bv, bevelSize: bv, bevelOffset: -bv, bevelSegments: o.bs || 1, curveSegments: o.cs || 2, steps: 1 });
-    geo.applyMatrix4(M_PLAN); geo.translate(0, y0 + bv, 0);
+    const geo = new THREE.ExtrudeGeometry(makeShape(this._pts(flip), this._holes(holes)), { depth: this.lod ? h : depth, ...this._ext(o, bv) });
+    geo.applyMatrix4(M_PLAN); geo.translate(0, y0 + (this.lod ? 0 : bv), 0);
     return this.add(geo, o, AX_Y);
   }
   /** surface of revolution: prof [[h, r]...] where h runs along the axis. o.axis 'z' (h = u, o.at = [x, v]),
    *  'x' (h = x, o.at = [u, v]) or 'y' (h = v, o.at = [u, x]). o.seg radial segments, o.phi start angle. */
   lathe(prof, o = {}) {
-    const geo = new THREE.LatheGeometry(prof.map(([h, r]) => new THREE.Vector2(Math.max(0, r), h)), o.seg || 10, o.phi || 0, TAU);
+    const seg = this.lod ? Math.max(this.lod.latheMin, Math.round((o.seg || 10) * this.lod.latheSeg)) : o.seg || 10;
+    if (this.lod && prof.length > this.lod.latheProfile) { // thin the profile: ends kept, evenly spaced points between
+      const n = this.lod.latheProfile, src = prof; prof = [];
+      for (let i = 0; i < n; i++) prof.push(src[Math.round((i * (src.length - 1)) / (n - 1))]);
+    }
+    const geo = new THREE.LatheGeometry(prof.map(([h, r]) => new THREE.Vector2(Math.max(0, r), h)), seg, o.phi || 0, TAU);
     const at = o.at || [0, 0], ax = o.axis || 'z';
     if (ax === 'z') { geo.rotateX(-PI / 2); geo.translate(at[0], at[1], 0); }
     else if (ax === 'x') { geo.rotateZ(-PI / 2); geo.translate(0, at[1], -at[0]); }
@@ -211,7 +232,8 @@ class Builder {
   /** tube through points [[u, v, x]...] */
   tube(pts, r, o = {}) {
     const curve = new THREE.CatmullRomCurve3(pts.map(([u, v, x]) => new THREE.Vector3(x || 0, v, -u)));
-    return this.add(new THREE.TubeGeometry(curve, o.n || 10, r, o.seg || 6, !!o.closed), o, null);
+    const L = this.lod, n = L ? Math.max(2, Math.round((o.n || 10) * L.tubeN)) : o.n || 10, seg = L ? L.tubeSeg : o.seg || 6;
+    return this.add(new THREE.TubeGeometry(curve, n, r, seg, !!o.closed), o, null);
   }
 }
 
@@ -1102,8 +1124,8 @@ R.orb = (g, D) => {
 
 export const GUN_IDS = Object.keys(R);
 /** Debug: triangle count per recipe piece (heaviest first), to keep each gun inside its budget. */
-export function gunPieces(weaponId) {
-  const g = new Builder(weaponId); R[weaponId](g, GUN_MODELS[weaponId]);
+export function gunPieces(weaponId, lod = false) {
+  const g = new Builder(weaponId, lod); R[weaponId](g, GUN_MODELS[weaponId]);
   const out = g.pieces.map((p, i) => ({ i, m: p.m, p: p.p, tris: p.geo.attributes.position.count / 3 })).sort((a, b) => b.tris - a.tris);
   for (const p of g.pieces) p.geo.dispose(); return out;
 }
@@ -1177,6 +1199,16 @@ function getAsset(id) {
   for (const p of g.pieces) p.geo.dispose();
   assets.set(id, A);
   return A;
+}
+
+// cheap wall-rack model (GUN_COMMON.displayLod): the recipe rebuilt coarse, baked like the display gun. Cached per weapon.
+function displayLodGeo(A) {
+  if (A.displayLodGeo) return A.displayLodGeo;
+  const g = new Builder(A.id, true); R[A.id](g, A.D);
+  const list = g.pieces.filter((p) => p.p !== 'spare');
+  A.displayLodGeo = mergePieces(list, 'display', null);
+  for (const p of g.pieces) p.geo.dispose();
+  return A.displayLodGeo;
 }
 
 // ===================================================================================================== materials
@@ -1415,6 +1447,28 @@ export function buildSpareMag(weaponId) {
   return grp;
 }
 
+/** Baked display geometry (gun space, real size; shared and cached: do not mutate). lod: the cheap rack model. */
+export function displayGeometry(weaponId, lod = false) { const A = getAsset(weaponId); return lod ? displayLodGeo(A) : A.displayGeo; }
+/** Material for the merged wall racks (room/racks.js): the display material plus a sway about each rack's vertical axis in
+ *  the vertex shader (attribute rackSway = pivot x, pivot z, phase, rack index; uniform uRackTime shared by every rack
+ *  material), so all the rack guns of a room are one static mesh and one draw call per eye. The rack whose index equals
+ *  uRackHide collapses to a point (the near-detail swap draws that one from the full-detail mesh instead). Every call
+ *  returns a new material (own userData.hide uniform) with the same program. userData = { time, hide } uniforms. */
+const rackTime = { value: 0 };
+export function rackMaterial() {
+  const m = litMaterial('poly', 1, null, true), prev = m.onBeforeCompile, key = m.customProgramCacheKey(), hide = { value: -1 };
+  m.name = 'gunRack'; m.userData.time = rackTime; m.userData.hide = hide;
+  m.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer); shader.uniforms.uRackTime = rackTime; shader.uniforms.uRackHide = hide;
+    let v = shader.vertexShader;
+    v = swap(v, '#include <common>', `#include <common>\nattribute vec4 rackSway;\nuniform float uRackTime, uRackHide;\nvec2 rackRot( vec2 p ) { float a = sin( uRackTime * ${GUN_COMMON.rackSway[0].toFixed(3)} + rackSway.z ) * ${GUN_COMMON.rackSway[1].toFixed(3)}; float c = cos( a ), s = sin( a ); return vec2( c * p.x + s * p.y, - s * p.x + c * p.y ); }`);
+    v = swap(v, '#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal.xz = rackRot( objectNormal.xz );');
+    v = swap(v, '#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz = rackSway.xy + rackRot( transformed.xz - rackSway.xy );\nif ( abs( rackSway.w - uRackHide ) < 0.5 ) transformed = vec3( rackSway.x, -50.0, rackSway.y );');
+    shader.vertexShader = v;
+  };
+  m.customProgramCacheKey = () => key + ':rack';
+  return m;
+}
 export function buildDisplayGun(weaponId) {
   const A = getAsset(weaponId), m = new THREE.Mesh(A.displayGeo, displayMaterial());
   m.name = `display:${weaponId}`; m.castShadow = true;
@@ -1427,14 +1481,15 @@ export function disposeGun(gun, { geometry = false } = {}) {
   for (const m of R.mats || []) m.dispose();
   if (R.skeleton) R.skeleton.dispose();
   if (R.isGlb) gun.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); for (const mm of [].concat(o.material)) mm.dispose(); } });
-  if (geometry && !R.isGlb) { const A = assets.get(gun.userData.weaponId); if (A) { for (const h of A.held) h.geo.dispose(); if (A.spare) for (const s of A.spare.geos) s.geo.dispose(); A.displayGeo.dispose(); assets.delete(A.id); } }
+  if (geometry && !R.isGlb) { const A = assets.get(gun.userData.weaponId); if (A) { for (const h of A.held) h.geo.dispose(); if (A.spare) for (const s of A.spare.geos) s.geo.dispose(); A.displayGeo.dispose(); if (A.displayLodGeo) A.displayLodGeo.dispose(); assets.delete(A.id); } }
   gun.userData.rig = null;
 }
 
 export function gunStats(weaponId) {
   const A = getAsset(weaponId);
   return { triangles: A.triangles, drawCalls: A.held.length, materials: A.held.map((h) => h.key), parts: A.order.filter((n) => n !== 'body' && n !== 'spare'),
-    spareTriangles: A.spare ? A.spare.geos.reduce((s, g) => s + g.geo.attributes.position.count / 3, 0) : 0, displayTriangles: A.displayGeo.attributes.position.count / 3 };
+    spareTriangles: A.spare ? A.spare.geos.reduce((s, g) => s + g.geo.attributes.position.count / 3, 0) : 0, displayTriangles: A.displayGeo.attributes.position.count / 3,
+    displayLodTriangles: displayLodGeo(A).attributes.position.count / 3 };
 }
 
 // ===================================================================================================== optional glTF override

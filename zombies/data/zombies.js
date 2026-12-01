@@ -47,6 +47,7 @@ export const ZOMBIE_AI = {
   wallMargin: 0.03,               // nothing of a zombie outside may come closer to the wall plane than this
   wallAnimBand: 0.5,              // approaching zombies this close (m) to their stop depth animate every frame (wall clamp)
   lodBand: 0.25,                  // body LOD switches at quality.bodyLod +- this (hysteresis: no flicker at the edge)
+  lodKeep: 0.12,                  // a zombie on the full body ranks this much nearer when quality.lod0Max picks the nearest (no swapping every frame)
   gripBack: 0.29,                 // wrist grip point this far behind the boards' wall plane (fingers end behind the boards)
   queueGap: 0.75, queueLat: 0.42, // approach lane: a zombie waits while one ahead is closer than gap (and within lat)
   sidestep: 0.6,                  // m/s lateral shuffle of a blocked zombie looking for room at the opening

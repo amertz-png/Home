@@ -298,3 +298,10 @@ export const TRAIL = {
   maxFog: 0.05,              // never under yard fog
   lateral: 0.05,             // metres of random side jitter per smear
 };
+
+// Wall-rack guns (room/racks.js, System 6): on quality.rackDetail 0 the racks use the cheap display LOD, except the one
+// nearest the head within `near` metres, drawn at full detail (the gun the player walks up to buy).
+export const RACK = {
+  near: 1.6,                 // metres from the head to a rack's pivot for the full-detail swap
+  keep: 0.15,                // hysteresis: the rack shown in full detail keeps it until it is this much farther than `near`
+};

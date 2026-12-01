@@ -80,7 +80,7 @@ assert.ok(during.meanA < before.meanA - 5, 'the muzzle flash lowers alpha around
 // --- 4. additive effects leave alpha alone (compared with the same view without them: UI text may sit over the darkness)
 // (the controllers go down behind the player first: the held guns and gloved hands keep easing by sub-pixel amounts, which
 // would flip anti-aliased edge pixels between the two grabs)
-await ev(() => { const z = window.__z, d = window.__xr; z.fx.clear(); for (const st of z.R.stations) { st.panel.mesh.visible = false; if (st.show) st.show.visible = false; } // rack guns sway on wall time z.hands.forEach((h) => { h.hud.mesh.visible = false; });
+await ev(() => { const z = window.__z, d = window.__xr; z.fx.clear(); if (z.R.panelMesh) z.R.panelMesh.visible = false; if (z.R.racks) z.R.racks.visible = false; // station panels; rack guns sway on wall time
   for (const c of [d.controllers.left, d.controllers.right]) c.position.set(0, 0.2, 1.5); });
 await frames(12); await ev(() => window.__z.fx.clear()); await frames(3);
 // pixels that change by themselves between quiet frames (the animated yard behind the openings) are left out of the check

@@ -38,6 +38,11 @@ export const GUN_COMMON = {
   displayRough: { metal: 0.85, steel: 0.6, poly: 1.0, grip: 1.15, wood: 0.95, brass: 0.6, glow: 1.0 },
   displayMetal: { metal: 0.9, steel: 0.95, poly: 0, grip: 0, wood: 0, brass: 1, glow: 0 },
   displayColor: { metal: 0x3d4043, steel: 0x464d59, brass: 0xd0aa58, wood: 0x6a3f22 },  // base albedo of each texture set: the baked display gun multiplies the piece colour by it
+  // cheap wall-rack LOD (quality.rackDetail 0): the same recipes rebuilt with no bevels, 1 curve segment per rounded corner,
+  // lathes / tubes at a fraction of their radial segments (lathe profiles thinned to latheProfile points), and pieces smaller
+  // than minSize (rboxMin for raw boxes: pins, screws, serrations, sight dots) left out. Target <= ~600 triangles per gun (the full display model is ~2-4k).
+  displayLod: { minSize: 0.024, rboxMin: 0.04, latheSeg: 0.3, latheMin: 5, latheProfile: 6, outlinePts: 12, tubeN: 0.3, tubeSeg: 4 },
+  rackSway: [0.8, 0.12],    // wall-rack guns sway about their vertical axis: rad/s of the sine, amplitude in radians
 };
 
 export const PART_MOTION = {

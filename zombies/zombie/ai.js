@@ -117,10 +117,23 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     if (shape) shapeSkinMatrices(d, off, shape);
     horde.markBonesDirty(row, row);
   }
-  // body LOD with a band around the switch distance (no flicker for a zombie standing at it)
-  function bodyLod(row, dist) {
-    const q = ctx.quality, edge = horde.rowLod[row] ? q.bodyLod - AI.lodBand : q.bodyLod + AI.lodBand;
-    horde.setLod(row, dist > edge ? 1 : 0);
+  // Body LOD. Live zombies and corpses: the lod0Max nearest inside quality.bodyLod (+- AI.lodBand of hysteresis) get the full body, the
+  // rest LOD1, so a crowd never costs more than lod0Max full bodies however tightly it packs in. A zombie already on the
+  // full body ranks AI.lodKeep metres nearer than it is (no trading places every frame between two at the same distance).
+  // Picked once per frame after the AI and the corpses moved (a partial selection over <= 46 rows, no allocation).
+  const lodKey = new Float32Array(ROWS), lodRow = new Int16Array(ROWS), lodD = new Float32Array(ROWS);
+  let lodN = 0;
+  function lodAdd(row, d) { lodRow[lodN] = row; lodD[lodN] = d; lodKey[lodN++] = d - (horde.rowLod[row] ? 0 : AI.lodKeep); }
+  function pickLods(n) {
+    const q = ctx.quality, k = Math.min(n, Math.max(0, q.lod0Max | 0));
+    for (let a = 0; a < k; a++) { // the k smallest keys to the front
+      let m = a; for (let b = a + 1; b < n; b++) if (lodKey[b] < lodKey[m]) m = b;
+      if (m !== a) { let t = lodKey[a]; lodKey[a] = lodKey[m]; lodKey[m] = t; t = lodD[a]; lodD[a] = lodD[m]; lodD[m] = t; const r = lodRow[a]; lodRow[a] = lodRow[m]; lodRow[m] = r; }
+    }
+    for (let a = 0; a < n; a++) {
+      const row = lodRow[a], edge = horde.rowLod[row] ? q.bodyLod - AI.lodBand : q.bodyLod + AI.lodBand;
+      horde.setLod(row, a < k && lodD[a] <= edge ? 0 : 1);
+    }
   }
   // between animation-LOD updates the last pose rides along with the root (no 10 cm steps at 20 Hz): the skin
   // matrices' translations and the hit-zone points move by the root's travel since the pose was skinned
@@ -200,11 +213,14 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   // A tier chosen in the settings (or at load) applies it.
   function setQuality(q, governor = false) {
     if (!governor) { horde.setQuality(q.name); gibs.setQuality(q.name); }
-    for (const l of horde.layers) l.mesh.castShadow = !!q.shadows;
-    for (const l of gibs.layers) l.mesh.castShadow = !!q.shadows;
+    // the full-detail bodies always cast the flashlight shadow (when the tier has one); LOD1 bodies, gear and gibs only
+    // where quality.lod1Shadow allows (castShadow is per object: no shader change)
+    for (const l of horde.layers) l.mesh.castShadow = !!q.shadows && (l === horde.body || !!q.lod1Shadow);
+    for (const l of gibs.layers) l.mesh.castShadow = !!q.shadows && !!q.lod1Shadow;
   }
   ctx.on('qualityChanged', (name, source) => setQuality(ctx.quality, source === 'governor'));
   ctx.on('settingsChanged', (key) => { if (key === 'quality') setQuality(ctx.quality); }); // same tier re-chosen after a step-down
+  setQuality(q0, true); // shadow casters per quality.lod1Shadow (the shaders were set up by the constructors)
 
   // ================================================================================================ spawning
   function variantFor(typeName) { const t = TYPE_VARIANTS[typeName] || TYPE_VARIANTS.walker; return pickWeighted(t) || 'civilian'; }
@@ -313,6 +329,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   function update(dt) {
     const G = ctx.G, R = ctx.R, hp = ctx.headPos, q = ctx.quality, imp = ctx.fx.impacts, D = DIFFICULTY[ctx.settings.difficulty] || DIFFICULTY.normal;
     for (const op of R.openings) for (const p of op.planks) p.pull = 0;
+    lodN = 0;
     for (let i = 0; i < MAXZ; i++) {
       const z = zombies[i];
       if (z.state === 'dead') continue;
@@ -341,7 +358,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       z.animAcc += dt;
       const near = z.dist < q.animLodNear;
       z.lod = near ? 0 : z.dist > ANIM_LOD.lod2Dist ? 2 : 1;
-      bodyLod(i, z.dist);
+      lodAdd(i, z.dist);
       const nearWall = z.state === 'approach' && z.depth < z.stopDepth + AI.wallAnimBand; // the wall clamp needs every frame
       if (near || z.animAcc >= 1 / q.animLodFarHz || z.state === 'enter' || nearWall) {
         const adt = Math.min(z.animAcc, 0.25); z.animAcc = 0; z.animDt = adt;
@@ -376,6 +393,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     // boards follow the hands that pull them
     for (const op of R.openings) for (const p of op.planks) { if (p.hp <= 0) continue; const m = p.mesh, h = m.userData.home; m.position.z = h.z - (p.jolt || 0) - p.pull; if (p.jolt) p.jolt = Math.max(0, p.jolt - dt * 0.15); }
     updateCorpses(dt);
+    pickLods(lodN);
     updateGibs(dt);
   }
   const BURN_OPTS = { silent: true };
@@ -722,7 +740,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     rowFree[r] = 0; rows[c] = r; rowScale[r] = z.scale; rowShape[r] = z.shape; rowOwner[r] = z;
     const row = MAXZ + r;
     copyRow(row, z.i); horde.setEye(row, 0, z.look.eye); horde.setParam(row, 3, z.fog);
-    horde.setLod(row, z.dist > ctx.quality.bodyLod ? 1 : 0); horde.setVisible(row, true);
+    horde.setLod(row, horde.rowLod[z.i]); horde.setVisible(row, true); // the body it died with
     skinRow(row, z.rig, cm.slots[c].pose, z.scale, z.shape); cm.slots[c].dirty = false;
     horde.setVisible(z.i, false);
     z.cm = cm; z.corpse = c;
@@ -750,7 +768,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       for (let c = 0; c < cm.slots.length; c++) {
         const s = cm.slots[c]; if (!s.active || rows[c] < 0) continue;
         const r = rows[c], wp = s.pose.wp, dx = wp[0] - hp.x, dz = wp[2] - hp.z;
-        bodyLod(MAXZ + r, Math.sqrt(dx * dx + dz * dz)); // the player walks up to a body killed far away
+        lodAdd(MAXZ + r, Math.sqrt(dx * dx + dz * dz)); // the player walks up to a body killed far away
         if (!s.dirty) continue;
         skinRow(MAXZ + r, s.rig, s.pose, rowScale[r], rowShape[r]); s.dirty = false;
       }

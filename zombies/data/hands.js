@@ -49,8 +49,8 @@ export const HAND_SHAPE = {
   fingerGuard: 0.0016,           // raised pad on the back of every proximal phalanx (metres)
   seam: 0.00055,                 // depth of the stitched seams along the finger sides and palm edge (normal detail)
   crease: 0.16,                  // palm-side crease at every finger joint (fraction of the pad depth)
-  segments: { high: 16, low: 12 },        // radial segments of the finger / palm sections per quality (high = medium+)
-  step: { high: 0.0042, low: 0.0060 },    // metres between rings along a finger
+  segments: { high: 16, low: 12, min: 8 },          // radial segments of the finger / palm sections per detail (quality.handDetail)
+  step: { high: 0.0042, low: 0.0060, min: 0.0090 }, // metres between rings along a finger
 };
 
 // Two-tone tactical glove: vertex colours multiply the glove leather texture (materials.glove(tint)).
@@ -91,7 +91,7 @@ export const ARMS = {
   fadeRate: 10,                  // upper-arm visibility smoothing (1/s)
   upper: { r0: 0.056, r1: 0.047, folds: 0.05 },   // sleeve radius at the shoulder / elbow, fold depth (fraction)
   fore: { r0: 0.045, r1: 0.0395, folds: 0.035, hem: 0.040 },   // forearm sleeve radius at the elbow / hem; hem = sleeve ends this far before the wrist
-  segments: { high: 18, low: 12 },
+  segments: { high: 18, low: 12, min: 8 },        // radial segments of the sleeves per detail (quality.handDetail)
 };
 
 // How the hand finds the controller when nothing is attached. Grip space -> pseudo-anchor = Rx(-90 deg).

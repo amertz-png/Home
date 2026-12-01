@@ -14,6 +14,7 @@ const KEY = 'breach-night-settings';
 // values: allowed strings · min/max: number range · neither: boolean
 export const SETTINGS_SCHEMA = {
   quality: { def: 'auto', values: ['auto', 'low', 'medium', 'high', 'ultra'] },
+  refresh: { def: '72', values: ['72', '90'] },   // headset refresh rate asked for (Hz) when the browser offers it
   difficulty: { def: 'normal', values: ['easy', 'normal', 'insane'] },
   blackout: { def: 0.45, min: 0, max: 0.85 },
   flash: { def: 0.6, min: 0, max: 1 },

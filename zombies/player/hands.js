@@ -6,8 +6,12 @@
 //       scene      Object3D to add the meshes to. Must have an identity world transform (the scene root): bones are written
 //                  in world space.
 //       materials  the material factory from render/materials.js (default: the shared one). Uses glove() and cloth().
-//       quality    tier object from data/quality.js (default medium). 'low' = 1 triplanar sample and coarser rings.
+//       quality    tier object from data/quality.js (default medium). 'low' = 1 triplanar sample (a material choice: fixed
+//                  for the life of the instance). quality.handDetail ('high' | 'low' | 'min') picks the mesh detail.
 //                  Geometry is built once per detail level and shared by every createHands() instance.
+//   hands.setDetail('high' | 'low' | 'min')   swaps the glove + sleeve geometry only (same materials, same bones: no shader
+//                  compile), so a governor step can lower it mid-wave. Builds that level's geometry on first use.
+//   hands.prepare(levels)            builds those levels' geometry now (call at a quiet moment, e.g. session start).
 //   hands.update(dt, input)          once per frame, after the controllers and any held gun have their final world pose.
 //       input = { head: { position, quaternion },                       world-space head (camera) pose
 //                 left / right: { grip: { position, quaternion } }      controller GRIP-space pose (world), or
@@ -463,7 +467,8 @@ function makeSide(i) {
 
 // ------------------------------------------------------------------------------------------------ factory
 export function createHands(scene, { materials = sharedMaterials, quality = null } = {}) {
-  const low = !!(quality && quality.name === 'low'), detail = low ? 'low' : 'high', samples = low ? 1 : 3;
+  const low = !!(quality && quality.name === 'low'), samples = low ? 1 : 3;
+  let detail = (quality && quality.handDetail) || (low ? 'low' : 'high'); if (!HAND_SHAPE.segments[detail]) detail = 'high';
   const geo = geometries(detail);
 
   // materials: glove leather with vertex-colour panels + scuff wear; cloth sleeves with fold shading
@@ -747,6 +752,12 @@ export function createHands(scene, { materials = sharedMaterials, quality = null
 
     getWrist(side, outPos, outQuat) { const s = sides[sideIndex(side)]; if (outPos) outPos.copy(s.rootPos); if (outQuat) outQuat.copy(s.rootQuat); return s.live; },
 
+    get detail() { return detail; },
+    setDetail(d) {
+      if (!HAND_SHAPE.segments[d] || d === detail) return;
+      const g = geometries(d); detail = d; handMesh.geometry = g.hands; armMesh.geometry = g.arms; // same attributes: no recompile
+    },
+    prepare(levels) { for (const d of levels) if (HAND_SHAPE.segments[d]) geometries(d); },
     dispose() {
       scene.remove(group); handSkel.dispose(); armSkel.dispose();
       gloveSrc.dispose(); clothSrc.dispose(); // triplanar clones are disposed with their source
