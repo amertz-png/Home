@@ -1,5 +1,7 @@
-// Graphics for Breach Night: procedural textures, the instanced zombie rig, gun models and pooled effects.
+// Graphics for Breach Night: the yard texture and portal, the instanced zombie rig (until the zombie system lands) and the
+// procedural gun models (PBR: triplanar gunmetal / steel / polymer / wood with baked edge wear). Effects live in fx/*.
 import * as THREE from 'three';
+import { materials, triplanar, computeEdgeWear } from './render/materials.js?v=3';
 
 // ---------------------------------------------------------------- helpers
 function hash3(x, y, z) { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); }
@@ -24,20 +26,26 @@ export function merge(geos) { // concatenates non-indexed position/normal/color 
   if (uv) out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return out;
 }
-// Bake a whole model (e.g. a gun) into one vertex-coloured mesh: one draw call for wall displays.
-const displayMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+// Bake a whole model (e.g. a gun) into one vertex-coloured PBR mesh: one draw call per wall display.
+// Triplanar polymer with the per-part colour in the vertex colours and edge wear from the merged geometry.
+let displayMat = null;
+function getDisplayMat() {
+  if (!displayMat) { const src = materials.polymer(0xffffff).clone(); src.vertexColors = true; src.name = 'displayGun'; displayMat = triplanar(src, 12, { samples: gunSamples }); }
+  return displayMat;
+}
 export function bakeModel(root, fitLength = 0.44) {
   root.updateMatrixWorld(true); const geos = [], inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), c = new THREE.Color();
   root.traverse((m) => {
     if (!m.isMesh) return;
     const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-    c.copy(m.material.color); if (m.material.isMeshBasicMaterial) c.multiplyScalar(1.6);
+    c.copy(m.userData.paint !== undefined ? c.setHex(m.userData.paint) : m.material.color); if (m.material.isMeshBasicMaterial) c.multiplyScalar(1.6);
     const col = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < col.length; i += 3) { col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.deleteAttribute('uv'); geos.push(g);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.deleteAttribute('uv'); g.deleteAttribute('wear'); geos.push(g);
   });
   const geo = merge(geos); geo.computeBoundingBox(); const bb = geo.boundingBox, len = bb.max.z - bb.min.z, s = Math.min(1.4, fitLength / len);
   geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -(bb.min.z + bb.max.z) / 2).scale(s, s, s).rotateY(-Math.PI / 2); // lie flat along the wall, muzzle to the right
-  return new THREE.Mesh(geo, displayMat);
+  computeEdgeWear(geo);
+  const mesh = new THREE.Mesh(geo, getDisplayMat()); mesh.castShadow = true; return mesh;
 }
 // Lumpy, hand-made look: push vertices along their normals with stable noise, then paint grime into vertex colours.
 function organic(geo, amp, seed, paint) {
@@ -55,29 +63,6 @@ function organic(geo, amp, seed, paint) {
 
 // ---------------------------------------------------------------- textures
 export const TEX = {
-  wood: canvasTex(256, 64, (g, w, h) => {
-    g.fillStyle = '#6b4a2b'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 90; i++) { const y = Math.random() * h; g.strokeStyle = `rgba(${Math.random() < 0.5 ? '30,18,8' : '150,110,70'},${0.12 + Math.random() * 0.25})`; g.lineWidth = 0.5 + Math.random() * 1.5; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y + (Math.random() - 0.5) * 8, w * 0.7, y + (Math.random() - 0.5) * 8, w, y + (Math.random() - 0.5) * 6); g.stroke(); }
-    for (let i = 0; i < 3; i++) { const x = Math.random() * w, y = 10 + Math.random() * (h - 20); g.fillStyle = 'rgba(35,20,10,0.75)'; g.beginPath(); g.ellipse(x, y, 7 + Math.random() * 5, 3 + Math.random() * 2, 0, 0, 7); g.fill(); g.strokeStyle = 'rgba(30,18,8,0.5)'; for (let r = 1; r < 4; r++) { g.beginPath(); g.ellipse(x, y, 8 + r * 5, 4 + r * 2.4, 0, 0, 7); g.stroke(); } }
-    const e = g.createLinearGradient(0, 0, 0, h); e.addColorStop(0, 'rgba(0,0,0,0.45)'); e.addColorStop(0.15, 'rgba(0,0,0,0)'); e.addColorStop(0.85, 'rgba(0,0,0,0)'); e.addColorStop(1, 'rgba(0,0,0,0.5)'); g.fillStyle = e; g.fillRect(0, 0, w, h);
-    for (const x of [9, 20, w - 20, w - 9]) for (const y of [h * 0.3, h * 0.72]) { g.fillStyle = '#1a1612'; g.beginPath(); g.arc(x, y + (x % 7) - 3, 2.6, 0, 7); g.fill(); g.fillStyle = 'rgba(200,200,200,0.35)'; g.beginPath(); g.arc(x - 0.8, y + (x % 7) - 3.8, 0.9, 0, 7); g.fill(); }
-    for (let i = 0; i < 5; i++) { g.fillStyle = 'rgba(70,10,8,0.5)'; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 4 + Math.random() * 14, 2 + Math.random() * 6, Math.random() * 3, 0, 7); g.fill(); }
-  }),
-  soft: canvasTex(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.45, 'rgba(255,255,255,0.55)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }),
-  flash: canvasTex(128, 128, (g) => {
-    g.translate(64, 64); const r = g.createRadialGradient(0, 0, 0, 0, 0, 60); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,225,150,0.9)'); r.addColorStop(1, 'rgba(255,120,20,0)');
-    g.fillStyle = r; g.beginPath(); const n = 9; for (let i = 0; i < n * 2; i++) { const a = (i / (n * 2)) * 6.283, rad = i % 2 ? 14 + Math.random() * 8 : 40 + Math.random() * 22; g.lineTo(Math.cos(a) * rad, Math.sin(a) * rad); } g.closePath(); g.fill();
-    g.beginPath(); g.arc(0, 0, 20, 0, 7); g.fill();
-  }),
-  splat: canvasTex(128, 128, (g) => {
-    g.fillStyle = 'rgba(120,8,8,0.95)';
-    for (let i = 0; i < 26; i++) { const a = Math.random() * 6.283, d = Math.random() * Math.random() * 52, r = 3 + Math.random() * (22 - d * 0.3); g.beginPath(); g.arc(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, Math.max(1.5, r), 0, 7); g.fill(); }
-    g.fillStyle = 'rgba(60,2,2,0.6)'; for (let i = 0; i < 10; i++) { g.beginPath(); g.arc(64 + (Math.random() - 0.5) * 50, 64 + (Math.random() - 0.5) * 50, 2 + Math.random() * 8, 0, 7); g.fill(); }
-  }),
-  hole: canvasTex(64, 64, (g) => {
-    const r = g.createRadialGradient(32, 32, 2, 32, 32, 30); r.addColorStop(0, 'rgba(0,0,0,1)'); r.addColorStop(0.3, 'rgba(15,12,10,0.95)'); r.addColorStop(0.5, 'rgba(60,55,50,0.5)'); r.addColorStop(1, 'rgba(90,85,80,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64);
-    g.strokeStyle = 'rgba(20,18,16,0.7)'; for (let i = 0; i < 7; i++) { const a = Math.random() * 6.283; g.lineWidth = 0.6 + Math.random(); g.beginPath(); g.moveTo(32 + Math.cos(a) * 8, 32 + Math.sin(a) * 8); g.lineTo(32 + Math.cos(a + 0.2) * (16 + Math.random() * 12), 32 + Math.sin(a + 0.2) * (16 + Math.random() * 12)); g.stroke(); }
-  }),
   shadow: canvasTex(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 4, 32, 32, 32); r.addColorStop(0, 'rgba(0,0,0,0.6)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }),
   // moonlit yard seen through the openings
   outside: canvasTex(1024, 512, (g, w, h) => {
@@ -95,14 +80,15 @@ export const TEX = {
   }, true),
 };
 export const FOG = new THREE.Color(0x20343f);
+const PORTAL_GAIN = 1.6; // the yard is graded with everything else (ACES + grade): lift it so the moonlit yard still reads
 
 // View of the yard through an opening: parallax-correct, drawn first without depth so the horde paints over it.
 export function portalMaterial(origin, right, normal) {
   return new THREE.ShaderMaterial({
     depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { map: { value: TEX.outside }, uO: { value: origin.clone() }, uR: { value: right.clone() }, uN: { value: normal.clone() }, uFog: { value: FOG } },
+    uniforms: { uGain: { value: PORTAL_GAIN }, map: { value: TEX.outside }, uO: { value: origin.clone() }, uR: { value: right.clone() }, uN: { value: normal.clone() }, uFog: { value: FOG } },
     vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: `uniform sampler2D map; uniform vec3 uO, uR, uN, uFog; varying vec3 vW;
+    fragmentShader: `uniform sampler2D map; uniform vec3 uO, uR, uN, uFog; uniform float uGain; varying vec3 vW;
       void main(){
         vec3 d = normalize(vW - cameraPosition); float dn = dot(d, -uN); vec3 col = uFog;
         if (dn > 0.02) {
@@ -113,7 +99,8 @@ export function portalMaterial(origin, right, normal) {
             col = mix(dirt, uFog, clamp(dist / 13.0, 0.0, 1.0)); }
           else { vec3 q = vW + d * tB; vec2 uv = vec2(dot(q - uO, uR) / 34.0 + 0.5, clamp(q.y / 11.0 + 0.2, 0.0, 1.0)); col = texture2D(map, uv).rgb; }
         }
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col * uGain, 1.0);   // opaque: covers the passthrough inside the opening (alpha 1)
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
@@ -233,127 +220,32 @@ export class Horde {
 }
 const _s2 = new THREE.Vector3(1, 1, 1);
 
-// ---------------------------------------------------------------- pooled effects
-export class Particles {
-  constructor(scene, n, size, additive, opacity = 1) {
-    this.n = n; this.p = new Float32Array(n * 3).fill(-999); this.c = new Float32Array(n * 3); this.v = new Float32Array(n * 3); this.life = new Float32Array(n); this.g = new Float32Array(n); this.k = 0;
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('color', new THREE.BufferAttribute(this.c, 3).setUsage(THREE.DynamicDrawUsage));
-    this.pts = new THREE.Points(g, new THREE.PointsMaterial({ size, map: TEX.soft, vertexColors: true, transparent: true, opacity, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, sizeAttenuation: true }));
-    this.pts.frustumCulled = false; this.pts.renderOrder = 5; scene.add(this.pts);
-  }
-  emit(x, y, z, vx, vy, vz, r, g, b, life, grav = 9.8) {
-    const i = this.k, j = i * 3; this.k = (i + 1) % this.n;
-    this.p[j] = x; this.p[j + 1] = y; this.p[j + 2] = z; this.v[j] = vx; this.v[j + 1] = vy; this.v[j + 2] = vz; this.c[j] = r; this.c[j + 1] = g; this.c[j + 2] = b; this.life[i] = life; this.g[i] = grav;
-  }
-  burst(p, n, speed, r, g, b, life, grav = 9.8, up = 1) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, e = Math.random() * 2 - 1, h = Math.sqrt(1 - e * e), s = speed * (0.3 + Math.random() * 0.7); this.emit(p.x, p.y, p.z, Math.cos(a) * h * s, e * s + up, Math.sin(a) * h * s, r * (0.7 + Math.random() * 0.3), g, b, life * (0.6 + Math.random() * 0.6), grav); } }
-  update(dt) {
-    const { p, v, life } = this;
-    for (let i = 0; i < this.n; i++) {
-      if (life[i] <= 0) continue;
-      life[i] -= dt; const j = i * 3;
-      if (life[i] <= 0) { p[j + 1] = -999; continue; }
-      v[j + 1] -= this.g[i] * dt; p[j] += v[j] * dt; p[j + 1] += v[j + 1] * dt; p[j + 2] += v[j + 2] * dt;
-      if (p[j + 1] < 0.015 && this.g[i] > 0) { p[j + 1] = 0.015; v[j] = v[j + 1] = v[j + 2] = 0; }
-    }
-    this.pts.geometry.attributes.position.needsUpdate = true; this.pts.geometry.attributes.color.needsUpdate = true;
-  }
-}
-
-// Flat textured quads stuck to floors and walls (blood pools, bullet holes).
-export class Decals {
-  constructor(scene, tex, n, life, opacity = 1) {
-    this.n = n; this.k = 0; this.lifeMax = life; this.age = new Float32Array(n).fill(1e9); this.size = new Float32Array(n); this.q = Array.from({ length: n }, () => new THREE.Quaternion()); this.pos = Array.from({ length: n }, () => new THREE.Vector3());
-    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), n);
-    for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, ZERO); this.mesh.frustumCulled = false; this.mesh.renderOrder = 2; scene.add(this.mesh);
-  }
-  add(pos, normal, size) {
-    const i = this.k; this.k = (i + 1) % this.n; this.age[i] = 0; this.size[i] = size; this.pos[i].copy(pos).addScaledVector(normal, 0.004);
-    this.q[i].setFromUnitVectors(_s.set(0, 0, 1), normal); _q.setFromAxisAngle(_s.set(0, 0, 1), Math.random() * 6.283); this.q[i].multiply(_q);
-  }
-  clear() { this.age.fill(1e9); for (let i = 0; i < this.n; i++) this.mesh.setMatrixAt(i, ZERO); this.mesh.instanceMatrix.needsUpdate = true; }
-  update(dt) {
-    for (let i = 0; i < this.n; i++) {
-      if (this.age[i] > this.lifeMax) continue;
-      this.age[i] += dt; const a = this.age[i], grow = Math.min(1, a * 6), fade = Math.min(1, (this.lifeMax - a) / 2), s = this.size[i] * grow * Math.max(0, fade);
-      this.mesh.setMatrixAt(i, s > 0 ? _m.compose(this.pos[i], this.q[i], _s.set(s, s, s)) : ZERO);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-}
-
-// Spent brass and dropped magazines.
-export class Debris {
-  constructor(scene, n) {
-    this.n = n; this.k = 0; this.it = Array.from({ length: n }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: new THREE.Vector3(1, 1, 1), life: 0 }));
-    this.mesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 7), new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x886622, shininess: 60 }), n);
-    for (let i = 0; i < n; i++) { this.mesh.setMatrixAt(i, ZERO); this.mesh.setColorAt(i, WHITE); } this.mesh.frustumCulled = false; scene.add(this.mesh);
-  }
-  spawn(pos, vel, sx, sy, sz, color) {
-    const d = this.it[this.k], i = this.k; this.k = (i + 1) % this.n;
-    d.p.copy(pos); d.v.copy(vel); d.s.set(sx, sy, sz); d.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); d.w.set((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20); d.life = 6; d.bounced = 0;
-    this.mesh.setColorAt(i, _c.set(color)); this.mesh.instanceColor.needsUpdate = true; return d;
-  }
-  update(dt, onBounce) {
-    for (let i = 0; i < this.n; i++) {
-      const d = this.it[i]; if (d.life <= 0) continue;
-      d.life -= dt; if (d.life <= 0) { this.mesh.setMatrixAt(i, ZERO); continue; }
-      const floor = d.s.x * 0.5 + 0.002;
-      if (d.p.y > floor || d.v.y > 0) {
-        d.v.y -= 9.8 * dt; d.p.addScaledVector(d.v, dt); d.r.x += d.w.x * dt; d.r.y += d.w.y * dt; d.r.z += d.w.z * dt;
-        if (d.p.y <= floor && d.v.y < 0) { d.p.y = floor; if (Math.abs(d.v.y) > 0.6 && d.bounced < 3) { d.v.y *= -0.35; d.v.x *= 0.6; d.v.z *= 0.6; d.bounced++; if (onBounce) onBounce(d); } else { d.v.set(0, 0, 0); d.r.x = Math.PI / 2; d.r.z = 0; } }
-      }
-      const k = d.life < 1 ? d.life : 1;
-      this.mesh.setMatrixAt(i, _m.compose(d.p, _q.setFromEuler(d.r), _s.copy(d.s).multiplyScalar(k)));
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-}
-
-// Glowing segments: energy beams, lightning, rail trails. Not used for ordinary bullets.
-export class GlowSegs {
-  constructor(scene, n) {
-    this.n = n; this.k = 0; this.it = Array.from({ length: n }, () => ({ a: new THREE.Vector3(), q: new THREE.Quaternion(), len: 0, w: 0, life: 0, max: 1 }));
-    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), n);
-    for (let i = 0; i < n; i++) { this.mesh.setMatrixAt(i, ZERO); this.mesh.setColorAt(i, WHITE); } this.mesh.frustumCulled = false; this.mesh.renderOrder = 6; scene.add(this.mesh);
-  }
-  seg(a, b, color, width, life) {
-    const s = this.it[this.k], i = this.k; this.k = (i + 1) % this.n;
-    s.a.copy(a); _s.copy(b).sub(a); s.len = _s.length(); if (s.len < 1e-4) return; s.q.setFromUnitVectors(_zAxis, _s.multiplyScalar(1 / s.len)); s.w = width; s.life = s.max = life;
-    this.mesh.setColorAt(i, _c.set(color)); this.mesh.instanceColor.needsUpdate = true;
-  }
-  // jagged lightning from a to b
-  bolt(a, b, color, width, life, jag = 0.18) {
-    const n = Math.max(3, Math.min(9, Math.round(a.distanceTo(b) / 0.45))); let px = a.x, py = a.y, pz = a.z;
-    for (let i = 1; i <= n; i++) {
-      const u = i / n, j = i === n ? 0 : jag, x = a.x + (b.x - a.x) * u + (Math.random() - 0.5) * j, y = a.y + (b.y - a.y) * u + (Math.random() - 0.5) * j, z = a.z + (b.z - a.z) * u + (Math.random() - 0.5) * j;
-      this.seg(_bA.set(px, py, pz), _bB.set(x, y, z), color, width, life); px = x; py = y; pz = z;
-    }
-  }
-  update(dt) {
-    for (let i = 0; i < this.n; i++) {
-      const s = this.it[i]; if (s.life <= 0) continue;
-      s.life -= dt; if (s.life <= 0) { this.mesh.setMatrixAt(i, ZERO); continue; }
-      const w = s.w * (s.life / s.max); this.mesh.setMatrixAt(i, _m.compose(s.a, s.q, _s.set(w, w, s.len)));
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-}
-const _zAxis = new THREE.Vector3(0, 0, 1), _bA = new THREE.Vector3(), _bB = new THREE.Vector3();
-
 // ---------------------------------------------------------------- gun models
 // Side profiles extruded with a bevel. u = metres forward of the hand, v = metres up. Forward is -Z.
 const K = 0x1b1c1f, GM = 0x363a42, ST = 0x9299a3, WD = 0x6e4526, TN = 0x9a8a63, OL = 0x454e37, WH = 0xd9dee4;
+// Palette colour -> PBR material: steel parts on gunmetal / brushed steel, black parts on polymer, wood on frame wood,
+// coloured parts on tinted polymer. Triplanar (object space: the extrusions have no useful UVs) with baked edge wear.
+let gunSamples = 3; // 1 on the low tier (dominant-axis triplanar, 3 texture reads instead of 9)
+export function setGunQuality(q) { gunSamples = q && q.name === 'low' ? 1 : 3; }
 const matCache = new Map();
-const phong = (c) => { if (!matCache.has(c)) matCache.set(c, new THREE.MeshPhongMaterial({ color: c, specular: c === WD ? 0x111111 : 0x666666, shininess: c === WD ? 8 : 45 })); return matCache.get(c); };
-
+function pbrFor(c) {
+  const key = c + ':' + gunSamples; let m = matCache.get(key); if (m) return m;
+  const o = { samples: gunSamples };
+  m = c === GM ? triplanar(materials.gunmetal(), undefined, o) : c === ST ? triplanar(materials.slideSteel(), undefined, o) : c === WD ? triplanar(materials.frameWood(), 9, o)
+    : c === 0xb87333 ? triplanar(materials.brass(), undefined, o) : triplanar(materials.polymer(c === K ? 0x1f2023 : c), undefined, o);
+  matCache.set(key, m); return m;
+}
+const phong = pbrFor; // kept name: the model recipes below call phong(colour)
 function builder(glowColor) {
   const root = new THREE.Group(), roles = { slide: [], mag: [], pump: [], drum: [], glow: [], spin: null, disc: [] };
-  const glowMat = new THREE.MeshBasicMaterial({ color: glowColor || 0xffffff });
+  const glowMat = new THREE.MeshBasicMaterial({ color: glowColor || 0xffffff, toneMapped: false }); // emissive strips stay saturated
   let spinV = 0;
   const add = (mesh, role) => {
     if (role === 'spin') { if (!roles.spin) { roles.spin = new THREE.Group(); roles.spin.position.y = spinV; root.add(roles.spin); } mesh.position.y -= spinV; roles.spin.add(mesh); }
     else { root.add(mesh); if (role && roles[role]) roles[role].push(mesh); }
-    mesh.userData.home = mesh.position.clone(); return mesh;
+    mesh.userData.home = mesh.position.clone();
+    if (mesh.material !== glowMat) { if (!mesh.geometry.attributes.wear) computeEdgeWear(mesh.geometry); mesh.castShadow = true; }
+    return mesh;
   };
   const mat = (col) => (col === 'glow' ? glowMat : phong(col));
   const g = {
@@ -362,10 +254,10 @@ function builder(glowColor) {
       const sh = new THREE.Shape(); pts.forEach(([u, v], i) => (i ? sh.lineTo(u, v) : sh.moveTo(u, v))); sh.closePath();
       const bv = Math.min(0.0028, th * 0.28);
       const geo = new THREE.ExtrudeGeometry(sh, { depth: th - bv * 2, bevelEnabled: true, bevelThickness: bv, bevelSize: bv, bevelSegments: 1, steps: 1 }).translate(0, 0, -(th - bv * 2) / 2).rotateY(Math.PI / 2);
-      return add(new THREE.Mesh(geo, mat(col)), role);
+      const m = new THREE.Mesh(geo, mat(col)); if (col !== 'glow') m.userData.paint = col; return add(m, role);
     },
     B(u0, u1, v0, v1, th, col, role) { return g.P([[u0, v0], [u1, v0], [u1, v1], [u0, v1]], th, col, role); },
-    C(u0, u1, v, r, col, role, x = 0, seg = 12) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, u1 - u0, seg).rotateX(Math.PI / 2), mat(col)); m.position.set(x, v, -(u0 + u1) / 2); return add(m, role); },
+    C(u0, u1, v, r, col, role, x = 0, seg = 12) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, u1 - u0, seg).rotateX(Math.PI / 2), mat(col)); if (col !== 'glow') m.userData.paint = col; m.position.set(x, v, -(u0 + u1) / 2); return add(m, role); },
     grip(u, len, w, th, col, rake = 0.035) { return g.P([[u, 0.004], [u - w, 0.004], [u - w - rake, -len], [u - rake, -len]], th, col); },
     X(mesh, role) { return add(mesh, role); },
     spinAxis(v) { spinV = v; },

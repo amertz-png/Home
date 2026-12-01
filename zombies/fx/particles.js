@@ -22,13 +22,13 @@ export const PARTICLE_TUNING = {
   coolTint: [1.0, 0.28, 0.06], // glow colour multiplier a fully "cooled" particle ends at
   renderOrder: { solid: 5, glow: 6, dust: 7 },
   dust: {
-    count: 420,            // motes at quality.particles = 1
-    box: [7, 3.4, 7],      // wrap volume that follows the player, metres
-    size: 0.006,           // mote diameter, metres (scaled 0.5..1.5 per mote)
+    count: 1400,           // motes at quality.particles = 1 (~19 per cubic metre; only the lit ones rasterise)
+    box: [5, 3, 5],        // wrap volume that follows the player, metres
+    size: 0.008,           // mote diameter, metres (scaled 0.5..1.5 per mote)
     drift: [0.018, -0.006, 0.011], // slow air current, m/s
     wobble: 0.06,          // metres of lazy sideways wander
-    gain: 1.0,             // brightness multiplier
-    minPx: 1.6,            // motes never draw smaller than this many pixels (their alpha drops instead)
+    gain: 1.4,             // brightness multiplier
+    minPx: 2.0,            // motes never draw smaller than this many pixels (their alpha drops instead)
   },
   bloomMax: 32,            // absolute ceiling for concurrent fake-bloom sprites (quality.glowSprites caps below it)
 };
@@ -250,6 +250,15 @@ function flagRange(buf, ra, rb, first, count, cap, stride, full) {
     else { ra.start = first * stride; ra.count = (cap - first) * stride; rb.start = 0; rb.count = (first + count - cap) * stride; ur.push(ra, rb); }
   }
   buf.needsUpdate = true;
+}
+
+/** Queue an upload of [start, start + count) of a buffer attribute. Ranges accumulate until three uploads them (it clears
+ *  them after the upload), so a frame in which the object was not drawn loses nothing; too many pending ranges collapse
+ *  into one full upload of `total` items. */
+export function addRange(attr, start, count, total) {
+  const ur = attr.updateRanges;
+  if (ur.length >= 24) { ur.length = 0; attr.addUpdateRange(0, total); } else if (ur.length === 0 || ur[0].count < total) attr.addUpdateRange(start, count);
+  attr.needsUpdate = true;
 }
 
 // ---------------------------------------------------------------------------------------------------------- system

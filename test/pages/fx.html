@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breach Night - effects test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #070809; overflow: hidden; }
+  #c { display: block; width: 100vw; height: 100vh; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../lib/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+// Test bench for zombies/fx/*: a dark corner with a plaster wall, a wood panel, a steel plate, a glass pane and a floor,
+// lit by a flashlight-like spot. Driven by test/fx.verify.mjs through window.__fx; usable by hand:
+//   ?grade=1   install the game's CustomToneMapping grade patch (render/mood.js installGrade) before the first frame
+//   ?demo=1    fire everything on a loop
+import * as THREE from 'three';
+import { createFx } from '../../zombies/fx/index.js?v=3';
+import { PARTICLE_TUNING } from '../../zombies/fx/particles.js?v=3';
+import { decalAtlas, DECAL_KINDS } from '../../zombies/fx/decals.js?v=3';
+import { particleAtlas } from '../../zombies/fx/particles.js?v=3';
+import { QUALITY } from '../../zombies/data/quality.js?v=3';
+
+const qs = new URLSearchParams(location.search);
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+let gradeUniform = null;
+if (qs.get('grade') === '1') { // same patch as render/mood.js installGrade (copied: mood.js is not in the repo yet)
+  const NEEDLE = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+  gradeUniform = { value: new Float32Array([0.3, 0.12, 0.6, 1.0]) };
+  THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(NEEDLE, `uniform vec4 uMoodGrade;
+vec3 CustomToneMapping( vec3 color ) { vec3 aces = ACESFilmicToneMapping( color ); float l = dot( aces, vec3( 0.2126, 0.7152, 0.0722 ) );
+	vec3 g = mix( aces, vec3( l ), uMoodGrade.x ); g = 0.18 * pow( max( g, vec3( 1e-5 ) ) / 0.18, vec3( 1.0 + uMoodGrade.y ) );
+	g *= 1.0 + uMoodGrade.z * mix( vec3( -0.10, 0.00, 0.14 ), vec3( 0.07, 0.02, -0.08 ), smoothstep( 0.0, 0.55, l ) ); return saturate( mix( aces, g, uMoodGrade.w ) ); }`);
+  for (const k in THREE.ShaderLib) THREE.ShaderLib[k].uniforms.uMoodGrade = gradeUniform;
+  THREE.Material.prototype.onBeforeCompile = function (shader) { shader.uniforms.uMoodGrade = gradeUniform; };
+  renderer.toneMapping = THREE.CustomToneMapping;
+}
+const scene = new THREE.Scene(), BG = new THREE.Color(0x07080a); scene.background = BG;
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0, 1.45, 2.4); camera.lookAt(0, 1.0, -0.6);
+
+// ---- set
+const world = new THREE.Group(); scene.add(world);
+const std = (color, roughness, metalness = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+const wall = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.8), std(0xb9b3a7, 0.92)); wall.position.set(0, 1.4, -1); world.add(wall);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 4.4).rotateX(-Math.PI / 2), std(0x5a5856, 0.95)); floor.position.set(0, 0, 1.2); world.add(floor);
+const wood = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.2, 0.03), std(0x6e4a2c, 0.8)); wood.position.set(-1.25, 1.2, -0.97); world.add(wood);
+const metal = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.0, 0.01), std(0x5d6168, 0.4, 0.85)); metal.position.set(1.25, 1.25, -0.985); world.add(metal);
+const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.55), std(0x9fb7c0, 0.05, 0, { transparent: true, opacity: 0.25, depthWrite: false })); glass.position.set(0, 1.95, -0.6); glass.renderOrder = 1; world.add(glass);
+const hemi = new THREE.HemisphereLight(0x8090b0, 0x201a14, 0.35); scene.add(hemi);
+const spot = new THREE.SpotLight(0xfff0dd, 30, 9, 0.5, 0.45, 1.6); spot.position.set(0.9, 2.4, 1.6); spot.target.position.set(-0.1, 0.9, -1); scene.add(spot, spot.target);
+const fill = new THREE.PointLight(0xffb070, 0, 4, 2); fill.position.set(0, 1.2, 0.5); scene.add(fill);
+
+const fx = createFx(scene, QUALITY.high);
+const sounds = {}; fx.setSoundHandler((k, x, y, z, p) => { sounds[k] = (sounds[k] || 0) + 1; });
+fx.setAmbient(0.22, 0.24, 0.3);
+function syncLight() { scene.updateMatrixWorld(); fx.setSpotFrom(spot, 1 / 12); }
+syncLight();
+
+// ---- scenarios
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const I = fx.impacts;
+function shootAt(surface, x, y, z, nx, ny, nz, power = 1) { // from the camera-ish point toward (x,y,z)
+  const ox = 0.3, oy = 1.5, oz = 2.0, dx = x - ox, dy = y - oy, dz = z - oz, l = Math.hypot(dx, dy, dz);
+  I.impact(surface, x, y, z, nx, ny, nz, dx / l, dy / l, dz / l, power);
+}
+function holes() {
+  for (let i = 0; i < 9; i++) shootAt('plaster', -0.55 + (i % 3) * 0.3 + (Math.random() - 0.5) * 0.06, 1.5 + Math.floor(i / 3) * 0.22, -1, 0, 0, 1, 1 + (i % 2));
+  for (let i = 0; i < 6; i++) shootAt('wood', -1.45 + (i % 2) * 0.35, 1.0 + Math.floor(i / 2) * 0.25, -0.955, 0, 0, 1, 1);
+  for (let i = 0; i < 6; i++) shootAt('metal', 1.05 + (i % 2) * 0.35, 1.0 + Math.floor(i / 2) * 0.25, -0.98, 0, 0, 1, 1.5);
+  for (let i = 0; i < 3; i++) shootAt('glass', -0.2 + i * 0.2, 1.95 + (i % 2) * 0.1, -0.6, 0, 0, 1, 1);
+  for (let i = 0; i < 4; i++) shootAt('dirt', 0.6 + i * 0.25, 0, 0.3 + (i % 2) * 0.2, 0, 1, 0, 1.5);
+}
+function blood() {
+  for (let i = 0; i < 3; i++) { const x = -0.1 + i * 0.25; I.bloodSpray(x, 1.1, -0.75, -0.2 + i * 0.1, 0.1, -1, 1.5); I.wallSpray(x, 1.1 + i * 0.05, -1, 0, 0, 1, -0.3 + i * 0.3, 0.4, 0, 0); }
+  I.impact('flesh', 0.3, 1.3, -0.5, 0, 0, 1, 0, -0.1, -1, 2);
+  I.pool(-0.3, 0, -0.35, 0.55);
+  fx.decals.add('blood', 0.5, 0, -0.2, 0, 1, 0, 0.4); fx.decals.add('blood', -0.7, 0, 0.1, 0, 1, 0, 0.3);
+  for (let i = 0; i < 6; i++) fx.decals.add('drip', -0.6 + i * 0.12, 0, 0.45 + Math.sin(i) * 0.05, 0, 1, 0, 0.06);
+}
+function muzzles(heat = 0) {
+  const cls = ['pistol', 'rifle', 'shotgun', 'energy'];
+  for (let i = 0; i < cls.length; i++) I.muzzle(-1.6, 0.7 + i * 0.3, 0.4, 1, 0, 0, cls[i], heat);
+}
+function brass() { for (let i = 0; i < 6; i++) I.eject(i % 3 === 2 ? 'shotgunHull' : i % 2 ? 'rifleBrass' : 'pistolBrass', 0.9, 1.1, 0.6, 1, 0, 0.3, 0, 1, 0); fx.debris.spawn('magazine', 0.6, 1.0, 0.8, 0.2, 0, 0.1); }
+function beams() { fx.segs.seg(V(-1.6, 1.9, 0.2), V(1.4, 1.6, -0.9), 0x66ccff, 0.03, 0.6); fx.segs.bolt(V(-1.6, 2.1, 0.2), V(0.2, 0.4, -0.8), 0x9a7bff, 0.025, 0.6, 0.25); }
+function shafts(on = true) { // a moonlight shaft slanting in from the upper left (a window that is not there)
+  if (!on) { fx.dust.clearShaft(0); return; }
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.9, 0.5, 0, 'YXZ'));
+  fx.dust.setShaftBox(0, -1.0, 1.3, 0.4, 0.5, 0.35, 4, q, 0.35, 0.5, 0.8, 1.6);
+}
+function boom() { I.explosion(0.9, 0.15, -0.2, 1.0, 0xff8a3a, 0, 1, 0); }
+
+let frames = 0; const dt = 1 / 60;
+function step(n = 1, render = true) { for (let i = 0; i < n; i++) { fx.update(dt); frames++; } syncLight(); if (render) renderer.render(scene, camera); return renderer.info.render; }
+function render() { renderer.render(scene, camera); return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points }; }
+function setView(name) {
+  const v = { overview: [[0, 1.45, 2.4], [0, 1.0, -0.6]], holes: [[-0.2, 1.55, 0.25], [-0.25, 1.55, -1]], wood: [[-1.1, 1.3, -0.25], [-1.25, 1.3, -1]], metal: [[1.1, 1.3, -0.25], [1.25, 1.3, -1]],
+    glass: [[0, 2.0, 0.1], [0, 1.98, -0.6]], blood: [[0.1, 1.2, 0.9], [0.0, 0.55, -0.9]], floor: [[0.1, 1.0, 1.0], [0.0, 0.0, -0.1]], muzzle: [[-1.2, 1.1, 1.6], [-1.3, 1.1, 0.3]], boom: [[0.2, 1.1, 2.2], [0.8, 0.4, -0.3]], dust: [[0, 1.5, 2.6], [0, 1.0, -0.5]] }[name];
+  camera.position.set(...v[0]); camera.lookAt(...v[1]); camera.updateMatrixWorld();
+}
+// Alpha contract: render ONLY the given objects over half-transparent black and read the framebuffer back.
+function alphaProbe(which) {
+  const keep = { glow: [fx.glow.points], solid: [fx.solid.points], decals: [fx.decals.mesh], segs: [fx.segs.mesh], dust: [fx.dust.points] }[which];
+  const vis = []; scene.traverse((o) => { if (o !== scene && (o.isMesh || o.isPoints)) { vis.push([o, o.visible]); o.visible = keep.includes(o); } });
+  world.visible = which === 'decals' ? true : false; if (which === 'decals') { for (const m of world.children) { m.visible = true; m.material.colorWrite = false; } }
+  scene.background = null; renderer.setClearColor(0x000000, 0.5); renderer.render(scene, camera);
+  const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let lit = 0, alphaChanged = 0, alphaUp = 0, alphaDown = 0, overPremul = 0, minA = 255, maxA = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i], g = px[i + 1], b = px[i + 2], a = px[i + 3]; if (a < minA) minA = a; if (a > maxA) maxA = a;
+    if (r + g + b > 6) lit++; if (Math.abs(a - 128) > 1) alphaChanged++; if (a > 129) alphaUp++; if (a < 127) alphaDown++; if (Math.max(r, g, b) > a + 2) overPremul++;
+  }
+  for (const [o, v] of vis) o.visible = v; world.visible = true; for (const m of world.children) m.material.colorWrite = true;
+  scene.background = BG; renderer.setClearColor(0x000000, 1);
+  return { which, w, h, lit, alphaChanged, alphaUp, alphaDown, overPremul, minA, maxA };
+}
+function counts() {
+  const d = fx.decals, perCat = [0, 1, 2, 3, 4].map((c) => d.liveCount(c)), deb = {}; for (const S of fx.debris.shapeList) { let n = 0; for (let i = 0; i < S.max; i++) if (S.state[i]) n++; deb[S.name] = n; }
+  return { solid: fx.solid.count, solidLive: fx.solid.live, solidCap: fx.solid.cap, glow: fx.glow.count, glowLive: fx.glow.live, glowCap: fx.glow.cap, decalLive: perCat, decalCaps: [...d.cap], debris: deb, debrisCaps: fx.debris.caps, segs: fx.segs.live, segCap: fx.segs.cap };
+}
+function atlases() { // draw both atlases to 2D canvases and return them as data URLs (for the screenshots)
+  const out = {}; for (const [k, t] of [['particles', particleAtlas()], ['decals', decalAtlas()]]) { const c = document.createElement('canvas'), s = t.userData.canvas; c.width = s.width; c.height = s.height; const g = c.getContext('2d'); g.fillStyle = '#556'; g.fillRect(0, 0, c.width, c.height); g.drawImage(s, 0, 0); out[k] = c.toDataURL(); } return out;
+}
+window.__fx = { THREE, fx, scene, camera, renderer, spot, sounds, step, render, setView, alphaProbe, counts, atlases, holes, blood, muzzles, brass, beams, boom, shafts, shootAt, V, QUALITY, DECAL_KINDS, PARTICLE_TUNING, gradeUniform, ready: false };
+render(); window.__fx.ready = true;
+if (qs.get('demo') === '1') {
+  let t = 0; const loop = () => { t++; if (t % 240 === 1) { fx.clear(); holes(); blood(); brass(); } if (t % 240 === 60) boom(); if (t % 20 === 0) muzzles(Math.min(1, (t % 240) / 240)); if (t % 90 === 0) beams(); step(1); requestAnimationFrame(loop); }; loop();
+}
+</script>
+</body>
+</html>

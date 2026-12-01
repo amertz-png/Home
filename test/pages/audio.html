@@ -1,0 +1,134 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Audio engine verification</title>
+<!-- Driven by test/audio.verify.mjs. Every render runs through zombies/core/audio.js on an injected OfflineAudioContext. -->
+<script type="module">
+import { AudioEngine, createCompatSfx, NULL_HANDLE, GUN_LAYERS } from '../../zombies/core/audio.js?v=3';
+import { WEAPONS } from '../../zombies/data/weapons.js?v=3';
+const SR = 48000, MANIFEST = new URL('../../zombies/assets/audio/manifest.json', location.href).href;
+let bank = null, loadInfo = null;
+const synthBank = () => ({ baked: bank.baked, samples: new Map(), normK: bank.normK });
+
+async function getBank() {
+  if (bank) return bank;
+  const e = new AudioEngine({ context: new OfflineAudioContext(2, SR, SR), autoLoad: false }), t0 = performance.now();
+  const rep = await e.loadManifest(MANIFEST); const tl = performance.now();
+  await e.prebake(); bank = e.bank;
+  const decoded = {}; for (const [k, v] of bank.samples) decoded[k] = v.buffers.map((b) => ({ s: +b.duration.toFixed(3), ch: b.numberOfChannels, sr: b.sampleRate }));
+  loadInfo = { loaded: rep && rep.loaded, missing: rep && rep.missing, decoded, loadMs: Math.round(tl - t0), bakeMs: Math.round(performance.now() - tl), bakedSeconds: +e.stats.bakedSeconds.toFixed(1), events: e.describeEvents() };
+  return bank;
+}
+function fft(re, im) { const n = re.length; for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } } for (let len = 2; len <= n; len <<= 1) { const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang); for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let k = 0; k < len / 2; k++) { const a = i + k, b = a + len / 2, vr = re[b] * cr - im[b] * ci, vi = re[b] * ci + im[b] * cr; re[b] = re[a] - vr; im[b] = im[a] - vi; re[a] += vr; im[a] += vi; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } } } }
+function analyze(L, R) {
+  const n = L.length; let peak = 0, finite = true;
+  for (let i = 0; i < n; i++) { const a = L[i], b = R[i]; if (!Number.isFinite(a) || !Number.isFinite(b)) { finite = false; break; } const m = Math.max(Math.abs(a), Math.abs(b)); if (m > peak) peak = m; }
+  if (!finite) return { finite };
+  const hop = 96, ne = Math.floor(n / hop), env = new Float32Array(ne); let pk = 0, ip = 0;
+  for (let e = 0; e < ne; e++) { let x = 0; for (let i = e * hop; i < (e + 1) * hop; i++) x = Math.max(x, Math.abs(L[i]), Math.abs(R[i])); env[e] = x; if (x > pk) { pk = x; ip = e; } }
+  if (!(pk > 1e-5)) return { finite, peak, silent: true };
+  let on = 0; while (env[on] < pk * 0.05) on++;
+  let l60 = ne - 1; while (l60 > 0 && env[l60] < pk * 0.001) l60--;
+  const a0 = on * hop, a1 = Math.min(n, (l60 + 1) * hop); let e2 = 0; for (let i = a0; i < a1; i++) e2 += (L[i] * L[i] + R[i] * R[i]) / 2;
+  const N = 2048, re = new Float32Array(N), im = new Float32Array(N), P = new Float64Array(N / 2);
+  for (const C of [L, R]) for (let s = a0; s < a1; s += N / 2) { for (let i = 0; i < N; i++) { re[i] = (s + i < n ? C[s + i] : 0) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); im[i] = 0; } fft(re, im); for (let k = 0; k < N / 2; k++) P[k] += re[k] * re[k] + im[k] * im[k]; }
+  let sw = 0, sp = 0, lo = 0; for (let k = 1; k < N / 2; k++) { const f = k * SR / N; if (f < 20) continue; sw += f * P[k]; sp += P[k]; if (f < 150) lo += P[k]; }
+  return { finite, peak: +peak.toFixed(4), rmsDb: +(10 * Math.log10(e2 / Math.max(1, a1 - a0) + 1e-20)).toFixed(1), centroid: Math.round(sw / sp), lowFrac: +(lo / sp).toFixed(3), dur60: +((l60 - on + 1) * hop / SR).toFixed(3), peakAt: +(ip * hop / SR).toFixed(3) };
+}
+function b64(L, R) { const n = L.length, a = new Int16Array(n * 2); for (let i = 0; i < n; i++) { a[2 * i] = Math.max(-32768, Math.min(32767, Math.round(L[i] * 32767))); a[2 * i + 1] = Math.max(-32768, Math.min(32767, Math.round(R[i] * 32767))); } const u = new Uint8Array(a.buffer); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function mk(dur, o = {}) { const oc = new OfflineAudioContext(2, Math.ceil(dur * SR), SR), eng = new AudioEngine({ context: oc, bank: o.bank || bank, autoLoad: false, quality: o.quality, synth: o.synth }); eng.setListenerPose(0, 1.6, 0, 0, 0, -1, 0, 1, 0); return { oc, eng }; }
+async function finish(oc, eng, wav) { const b = await oc.startRendering(), L = b.getChannelData(0), R = b.getChannelData(1); return { a: analyze(L, R), wav: wav ? b64(L, R) : null, stats: { ...eng.stats } }; }
+function stepped(oc, step, total, cb) { const n = Math.floor(total / step); let k = 1; const sched = () => oc.suspend(k * step).then(() => { cb(k, oc.currentTime); k++; if (k < n) sched(); oc.resume(); }); cb(0, 0); if (n > 1) sched(); }
+const W = (id) => WEAPONS.find((w) => w.id === id);
+
+const T = window.T = {};
+T.load = async () => { await getBank(); return loadInfo; };
+/** One gunshot through the full engine. o: { tier, indoor, synthOnly, pos, wav, amount } */
+T.gun = async (id, o = {}) => {
+  await getBank(); const { oc, eng } = mk(2.5, { bank: o.synthOnly ? synthBank() : bank }); eng.setReverb(o.indoor === false ? 'outdoor' : 'indoor', o.amount ?? 0.5, 0);
+  const v = o.pos ? eng.gunshot(W(id) || id, o.pos.x, o.pos.y, o.pos.z, { tier: o.tier, when: 0.02 }) : eng.gunshot(W(id) || id, { tier: o.tier, indoor: o.indoor, when: 0.02 });
+  if (!v) return { error: 'gunshot returned null' };
+  const r = await finish(oc, eng, o.wav); r.voiceNodes = v.nodes; r.source = eng.bank.samples.has(v.ev.name) ? 'sample' : 'synth'; r.body = v.ev.name; return r;
+};
+T.event = async (name, o = {}) => {
+  await getBank(); const { oc, eng } = mk(o.dur || 3); eng.setReverb('indoor', 0.5, 0);
+  const v = o.pos ? eng.play(name, o.pos.x, o.pos.y, o.pos.z, { when: 0.02, occlusion: o.occlusion }) : eng.play(name, { when: 0.02 });
+  if (!v) return { error: 'play returned null' }; const r = await finish(oc, eng, o.wav); r.voiceNodes = v.nodes; return r;
+};
+/** Full-auto burst with stepped scheduling so currentTime advances like the game loop. */
+T.burst = async (id, seconds = 1) => {
+  await getBank(); const w = W(id), iv = 60 / w.rpm, { oc, eng } = mk(seconds + 1.5); let next = 0.02, shots = 0;
+  stepped(oc, 512 / SR, seconds + 0.2, () => { eng.update(); while (next <= oc.currentTime + 1e-6 && next < seconds) { if (eng.gunshot(w)) shots++; next += iv; } });
+  const r = await finish(oc, eng, true); r.shots = shots; return r;
+};
+/** Reload foley sequence as the game would fire it. */
+T.reload = async (seq) => {
+  await getBank(); const { oc, eng } = mk(3); let t = 0.02; for (const [name, dt] of seq) { t += dt; eng.play(name, { when: t }); }
+  return finish(oc, eng, true);
+};
+/** Sfx compatibility layer: the exact call shapes main.js uses today. */
+T.compat = async () => {
+  await getBank(); const { oc, eng } = mk(2.5); const sfx = createCompatSfx(eng); const pos = { x: 1, y: 1.4, z: -2 };
+  const shape = { ctx: sfx.ctx === oc, t: typeof sfx.t, tone: typeof sfx.tone, burst: typeof sfx.burst, resume: typeof sfx.resume, setListener: typeof sfx.setListener };
+  sfx.setListener({ matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1.6, 0, 1] } });
+  sfx.burst(0.09, { freq: 2600, slideTo: 780, gain: 0.55 }); sfx.tone(190, 0.1, { slideTo: 85, gain: 0.5, type: 'triangle' });
+  sfx.tone(523, 0.12, { gain: 0.4, when: 0.3 }); sfx.tone(784, 0.3, { gain: 0.4, when: 0.5 });
+  sfx.burst(0.6, { freq: 380, q: 3, type: 'bandpass', gain: 0.25, pos }); sfx.tone(130, 0.32, { slideTo: 50, gain: 0.35, type: 'sawtooth', pos });
+  sfx.tone(1800, 0.03, { gain: 0.25, pos }); sfx.burst(0.05, { freq: 2500, gain: 0.25, when: 1.2 }); sfx.tone(700, 0.03); sfx.burst();
+  const started = eng.stats.started, r = await finish(oc, eng, true); r.shape = shape; r.started = started; return r;
+};
+/** Loops and the null handle. */
+T.loops = async () => {
+  await getBank(); const { oc, eng } = mk(2.5); const h = eng.loop('loop.flame', { gain: 1 });
+  const nul = eng.loop('loop.nonexistent'); const e2 = new AudioEngine({ context: new OfflineAudioContext(2, SR, SR), autoLoad: false }); const unbaked = e2.loop('loop.cryo');
+  const pos = eng.loop('loop.beam', { x: 2, y: 1.5, z: -1 }); oc.suspend(0.5).then(() => { pos.set(-2, 1.5, -1, 0.5, 0.6); oc.resume(); }); oc.suspend(1.2).then(() => { h.stop(0.1); pos.stop(0.1); oc.resume(); });
+  const r = await finish(oc, eng, false); return { a: r.a, handle: !!h && h !== NULL_HANDLE, nullForUnknown: nul === NULL_HANDLE, nullWhenUnbaked: unbaked === NULL_HANDLE, voicesAfter: eng.stats.voices };
+};
+/** Samples listed but missing / undecodable: no throw, synthesis stays in place. */
+T.missing = async () => {
+  const oc = new OfflineAudioContext(2, Math.ceil(1.5 * SR), SR), eng = new AudioEngine({ context: oc, autoLoad: false }); let threw = null, rep = null;
+  try { rep = await eng.loadSamples({ 'gun.pistol': ['guns/does_not_exist.ogg'], 'gun.rifle': ['manifest.json'], 'foley.magInsert': 'nope.ogg' }, { baseUrl: MANIFEST }); } catch (e) { threw = String(e); }
+  let noManifest = 'ok'; try { await eng.loadManifest(new URL('../../zombies/assets/audio/no-such-manifest.json', location.href).href); } catch (e) { noManifest = 'threw ' + e; }
+  eng.setListenerPose(0, 1.6, 0, 0, 0, -1, 0, 1, 0); const v = eng.gunshot('pistol', { when: 0.02 }), v2 = eng.gunshot('rifle', { when: 0.7 });
+  const r = await finish(oc, eng, false);
+  return { threw, noManifest, loaded: rep && rep.loaded, missing: rep && rep.missing.length, played: !!v && !!v2, liveSynth: eng.stats.liveSynth, sources: eng.describeEvents().filter((e) => e.name === 'gun.pistol' || e.name === 'gun.rifle').map((e) => e.name + ':' + e.source), a: r.a };
+};
+/** 5 s stress at a given quality tier: player full-auto, zombie gunfire, casings, impacts, 30 vocalising zombies, steps, compat calls, a loop. */
+T.stress = async (quality, seconds = 5) => {
+  await getBank(); const oc = new OfflineAudioContext(2, Math.ceil((seconds + 1) * SR), SR); const made = { total: 0 };
+  for (const m of ['createGain', 'createBiquadFilter', 'createPanner', 'createConvolver', 'createWaveShaper', 'createDynamicsCompressor', 'createOscillator', 'createBufferSource']) { const f = oc[m].bind(oc); oc[m] = () => { made.total++; return f(); }; }
+  const eng = new AudioEngine({ context: oc, bank, autoLoad: false, quality }); eng.setListenerPose(0, 1.6, 0, 0, 0, -1, 0, 1, 0); const sfx = createCompatSfx(eng);
+  const sets = ['walker', 'runner', 'crawler', 'brute', 'bloater'], kinds = ['growl', 'moan', 'attack', 'pain', 'death', 'scream', 'breath'], guns = ['smg', 'lmg', 'ar', 'pump', 'plasma', 'pistol'];
+  let seed = 7; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const zs = []; for (let i = 0; i < 30; i++) { const a = i / 30 * Math.PI * 2, r = 1.2 + rnd() * 5; zs.push({ x: Math.cos(a) * r, y: 1.4, z: Math.sin(a) * r, set: sets[i % 5], v: null, stepAt: rnd() * 0.45, rate: 0.9 + rnd() * 0.22 }); }
+  const fl = eng.loop('loop.flame'); let maxSlots = 0, maxLive = 0, maxNodes = 0, maxHrtf = 0, req = 0; const tl = [];
+  stepped(oc, 1 / 30, seconds, (k, t) => {
+    eng.update(); eng.gunshot(W(guns[Math.floor(t) % guns.length]), { tier: k % 3 }); eng.casing('hard', 0.3, 0.1, -0.2); eng.impact(k % 7 ? 'flesh' : 'headshot', zs[k % 30].x, zs[k % 30].y, zs[k % 30].z); req += 3;
+    if (k % 2) { const z = zs[(k * 7) % 30]; eng.gunshot('pistol', z.x, z.y, z.z); sfx.burst(0.06, { freq: 3500, gain: 0.3, pos: z }); sfx.tone(520, 0.03, { gain: 0.12 }); req += 3; }
+    for (let i = 0; i < zs.length; i++) { const z = zs[i]; if (!z.v || !z.v.active) { z.v = eng.vocal(z.set, kinds[Math.floor(rnd() * kinds.length)], z.x, z.y, z.z, { pitch: z.rate, occlusion: i % 3 ? 0 : 0.7 }); req++; } else if (i % 3 === 0) z.v.setOcclusion(0.4 + 0.4 * Math.sin(t * 3 + i)); if (t >= z.stepAt) { eng.step(i % 2 ? 'hard' : 'wood', z.x, 0, z.z); z.stepAt = t + 0.45; req++; } z.x *= 0.995; z.z *= 0.995; if (z.v && z.v.active) z.v.setPosition(z.x, z.y, z.z); }
+    if (k === 75) eng.setReverb('outdoor', 0.7);
+    let slots = 0; for (let i = 0; i < eng.nPos; i++) { const v = eng.pos[i].voice; if (v && v.alive && v.endT > t) slots++; } for (let i = 0; i < eng.nFlat; i++) { const v = eng.flat[i].voice; if (v && v.alive && v.endT > t) slots++; }
+    maxSlots = Math.max(maxSlots, slots); maxLive = Math.max(maxLive, eng.stats.voices); maxNodes = Math.max(maxNodes, eng.stats.nodesVoice); maxHrtf = Math.max(maxHrtf, eng.hrtfCount);
+    if (k % 15 === 0) tl.push({ t: +t.toFixed(2), slots, live: eng.stats.voices, nodes: eng.stats.nodesVoice, hrtf: eng.hrtfCount, created: made.total });
+  });
+  const t0 = performance.now(), b = await oc.startRendering(), ms = performance.now() - t0, L = b.getChannelData(0), R = b.getChannelData(1);
+  return { a: analyze(L, R), wav: b64(L, R), quality, cap: eng.nPos + eng.nFlat, hardCap: eng._hardCap, nPos: eng.nPos, nFlat: eng.nFlat, maxSlots, maxLive, maxNodes, maxHrtf, requested: req, persistent: eng.stats.nodesPersistent, createdIndependent: made.total, createdEngine: eng.stats.nodesCreated, stats: { ...eng.stats }, timeline: tl, renderMs: Math.round(ms), flameAlive: fl.active };
+};
+/** setQuality: reverb on/off and pool sizes. */
+T.quality = async () => {
+  await getBank(); const out = {};
+  for (const q of [{ name: 'low', voices: 16, hrtfVoices: 4, reverb: 0 }, { name: 'high', voices: 32, hrtfVoices: 8, reverb: 1 }]) {
+    const { oc, eng } = mk(2, { quality: q }); eng.setReverb('indoor', 0.8, 0); eng.gunshot('pump', { when: 0.02 }); const r = await finish(oc, eng, false);
+    out[q.name] = { nPos: eng.nPos, nFlat: eng.nFlat, nHrtf: eng.nHrtf, reverbOn: eng._revOn, dur60: r.a.dur60, rmsDb: r.a.rmsDb };
+  }
+  return out;
+};
+/** Real AudioContext path as the game uses it: resume() must return at once; samples + bake arrive lazily. */
+T.realtime = async () => {
+  const e = new AudioEngine(), t0 = performance.now(); e.resume(); const resumeMs = performance.now() - t0;
+  const before = e.describeEvents().filter((x) => x.source !== 'synth').length, shotBefore = !!e.gunshot('pistol');
+  while (!e.loading) await new Promise((r) => setTimeout(r, 20)); const t1 = performance.now(); await e.loading;
+  const ev = e.describeEvents(), shot = e.gunshot('ar'), h = e.loop('loop.flame'); e.update(); h.stop(0.05);
+  return { state: e.ctx.state, sampleRate: e.ctx.sampleRate, resumeMs: +resumeMs.toFixed(1), warmMs: Math.round(performance.now() - t1), preloadedBefore: before, shotBeforeLoad: shotBefore, samples: ev.filter((x) => x.source === 'sample').map((x) => x.name), unbaked: ev.filter((x) => x.source === 'synth').map((x) => x.name), shotAfter: !!shot && shot.nodes, loopAfter: h !== NULL_HANDLE };
+};
+window.READY = true;
+</script>

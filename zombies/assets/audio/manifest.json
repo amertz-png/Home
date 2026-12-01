@@ -1,0 +1,64 @@
+{
+ "_about": "Breach Night sample slots: event name -> { urls (relative to this file), gain }. Recorded samples replace the synthesis of their event; missing files fall back to synthesis silently. See ../README.md.",
+ "gun.pistol": {
+  "urls": [
+   "guns/pistol_1.ogg",
+   "guns/pistol_2.ogg",
+   "guns/pistol_3.ogg",
+   "guns/pistol_4.ogg"
+  ],
+  "gain": 1.5
+ },
+ "gun.revolver": {
+  "urls": [
+   "guns/revolver_1.ogg",
+   "guns/revolver_2.ogg",
+   "guns/revolver_3.ogg"
+  ],
+  "gain": 1.5
+ },
+ "gun.smg": {
+  "urls": [
+   "guns/smg_1.ogg",
+   "guns/smg_2.ogg",
+   "guns/smg_3.ogg",
+   "guns/smg_4.ogg"
+  ],
+  "gain": 1.5
+ },
+ "gun.shotgun": {
+  "urls": [
+   "guns/shotgun_1.ogg",
+   "guns/shotgun_2.ogg",
+   "guns/shotgun_3.ogg",
+   "guns/shotgun_4.ogg"
+  ],
+  "gain": 1.7
+ },
+ "gun.rifle": {
+  "urls": [
+   "guns/rifle_1.ogg",
+   "guns/rifle_2.ogg",
+   "guns/rifle_3.ogg",
+   "guns/rifle_4.ogg"
+  ],
+  "gain": 1.4
+ },
+ "gun.dmr": {
+  "urls": [
+   "guns/heavy_1.ogg",
+   "guns/heavy_2.ogg",
+   "guns/heavy_3.ogg"
+  ],
+  "gain": 1.5
+ },
+ "gun.lmg": {
+  "urls": [
+   "guns/lmg_1.ogg",
+   "guns/lmg_2.ogg",
+   "guns/lmg_3.ogg",
+   "guns/lmg_4.ogg"
+  ],
+  "gain": 1.5
+ }
+}

@@ -7,7 +7,7 @@
 // oldest decal is recycled. Caps come from quality.decals. Lit like the other fx (FX_LIGHT: ambient + the flashlight cone)
 // with a wet highlight for blood. Normal alpha blending, depthWrite false, polygonOffset; renderOrder 2..4 (contract).
 import * as THREE from 'three';
-import { FX_LIGHT, FX_LIGHT_GLSL, canvasAtlas, seeded, gradeHook } from './particles.js?v=3';
+import { FX_LIGHT, FX_LIGHT_GLSL, canvasAtlas, seeded, gradeHook , addRange } from './particles.js?v=3';
 
 export const DECAL_TUNING = {
   atlasCell: 128,          // px per atlas cell (atlas is 4 x 4 cells)
@@ -30,7 +30,7 @@ export const DECAL_CELL = {
 const CAT = { holes: 0, blood: 1, spray: 2, drips: 3, scorch: 4 }, CAT_NAMES = ['holes', 'blood', 'spray', 'drips', 'scorch'];
 
 // Blood is drawn as luminance in the atlas and tinted per instance; everything else carries its own colour (tint 1).
-const BLOOD_RGB = [0.30, 0.012, 0.014];
+const BLOOD_RGB = [0.16, 0.008, 0.008];
 /** Decal kinds. cells: atlas cells picked at random; life seconds; fade = seconds of fade-out; grow = seconds to full size;
  *  aspect = length / width; run: reveal from the top over `grow` seconds instead of scaling; dry/wet: blood behaviour. */
 export const DECAL_KINDS = {
@@ -42,6 +42,7 @@ export const DECAL_KINDS = {
   scorch:  { cat: CAT.scorch, cells: [8], life: 50, fade: 5, grow: 0.12, aspect: 1, rgb: [1, 1, 1], alpha: 0.95 },
   blood:   { cat: CAT.blood, cells: [9, 10, 11], life: 45, fade: 5, grow: 0.25, aspect: 1, rgb: BLOOD_RGB, alpha: 0.96, dry: 1, wet: 1 },
   pool:    { cat: CAT.blood, cells: [11], life: 50, fade: 5, grow: 2.5, aspect: 1, rgb: BLOOD_RGB, alpha: 0.97, dry: 1, wet: 1 },
+  splash:  { cat: CAT.spray, cells: [9, 10], life: 45, fade: 5, grow: 0.06, aspect: 1, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.6 },
   spray:   { cat: CAT.spray, cells: [12, 13], life: 45, fade: 5, grow: 0.06, aspect: 1.5, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.6 },
   run:     { cat: CAT.drips, cells: [14], life: 45, fade: 5, grow: 3.0, aspect: 3.2, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.8, run: 1 },
   drip:    { cat: CAT.drips, cells: [15], life: 35, fade: 4, grow: 0.1, aspect: 1, rgb: BLOOD_RGB, alpha: 0.95, dry: 1, wet: 0.7 },
@@ -84,16 +85,20 @@ function drawDecal(g, i, s) {
     g.fillStyle = 'rgba(232,228,218,0.55)'; blob(g, R, c, c, r, 22, 0.28); g.fill();                         // spalled fresh plaster
     radial(g, c, c, r * 1.15, [[0, 'rgba(40,36,32,0.5)'], [0.55, 'rgba(60,56,50,0.25)'], [1, 'rgba(60,56,50,0)']]); // shadowed crater
     g.fillStyle = 'rgba(150,144,134,0.75)'; blob(g, R, c, c, r * 0.48, 14, 0.3); g.fill();
-    radial(g, c, c, r * 0.36, [[0, 'rgba(4,3,3,1)'], [0.5, 'rgba(10,9,8,1)'], [0.8, 'rgba(30,27,24,0.9)'], [1, 'rgba(40,36,32,0)']]);
+    radial(g, c, c, r * 0.44, [[0, 'rgba(4,3,3,1)'], [0.55, 'rgba(10,9,8,1)'], [0.8, 'rgba(30,27,24,0.9)'], [1, 'rgba(40,36,32,0)']]);
     cracks(g, R, c, 6, r * 0.5, s * 0.47, 'rgba(45,40,36,0.7)', s * 0.008);
     g.fillStyle = 'rgba(30,26,22,0.6)'; for (let k = 0; k < 24; k++) { const a = R() * 6.28, d = r * (0.8 + R() * 0.7); if (d > s * 0.46) continue; g.beginPath(); g.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, s * (0.003 + R() * 0.006), 0, 7); g.fill(); }
   } else if (i === C.HOLE_WOOD || i === C.HOLE_WOOD_B) {
-    const r = s * 0.12;
-    g.fillStyle = 'rgba(214,170,112,0.9)';                                                                  // torn fresh wood fibres along the grain (x)
-    for (let k = 0; k < 14; k++) { const sg = k % 2 ? 1 : -1, l = s * (0.12 + R() * 0.3), y0 = c + (R() - 0.5) * r * 1.6, w = s * (0.01 + R() * 0.02); g.beginPath(); g.moveTo(c, y0 - w); g.lineTo(c + sg * l, y0 + (R() - 0.5) * w * 2); g.lineTo(c, y0 + w); g.closePath(); g.fill(); }
-    g.fillStyle = 'rgba(176,128,76,0.85)'; blob(g, R, c, c, r * 1.45, 16, 0.35); g.fill();
-    g.save(); g.translate(c, c); g.scale(1.25, 0.9); radial(g, 0, 0, r, [[0, 'rgba(6,4,2,1)'], [0.65, 'rgba(18,11,5,1)'], [0.9, 'rgba(50,30,14,0.8)'], [1, 'rgba(60,36,16,0)']]); g.restore();
-    g.strokeStyle = 'rgba(60,36,18,0.55)'; g.lineWidth = s * 0.006; for (let k = 0; k < 5; k++) { const y0 = c + (R() - 0.5) * s * 0.3; g.beginPath(); g.moveTo(c - s * 0.4, y0); g.lineTo(c + s * 0.4, y0 + (R() - 0.5) * 4); g.stroke(); }
+    const r = s * (i === C.HOLE_WOOD ? 0.15 : 0.13);
+    radial(g, c, c, r * 2.6, [[0, 'rgba(30,18,8,0.45)'], [0.6, 'rgba(30,18,8,0.15)'], [1, 'rgba(30,18,8,0)']]);      // bruised, compressed grain
+    g.fillStyle = 'rgba(205,160,104,0.75)'; blob(g, R, c + r * 0.15, c, r * 1.35, 18, 0.45); g.fill();       // fresh wood torn up around the hole
+    for (let k = 0; k < 9; k++) { // a few raised fibres, longer along the grain (x), on uneven sides
+      const sg = R() < 0.65 ? 1 : -1, l = r * (1.2 + R() * 1.8), y0 = c + (R() - 0.5) * r * 1.4, w = s * (0.006 + R() * 0.01);
+      g.fillStyle = `rgba(${190 + (R() * 40) | 0},${145 + (R() * 30) | 0},${90 + (R() * 30) | 0},${0.55 + R() * 0.35})`;
+      g.beginPath(); g.moveTo(c + sg * r * 0.5, y0 - w); g.lineTo(c + sg * l, y0 + (R() - 0.5) * w * 3); g.lineTo(c + sg * r * 0.5, y0 + w); g.closePath(); g.fill();
+    }
+    g.save(); g.translate(c, c); g.scale(1.2, 0.95); radial(g, 0, 0, r, [[0, 'rgba(6,4,2,1)'], [0.6, 'rgba(14,9,4,1)'], [0.85, 'rgba(45,28,12,0.85)'], [1, 'rgba(60,36,16,0)']]); g.restore();
+    g.strokeStyle = 'rgba(40,24,10,0.6)'; g.lineWidth = s * 0.005; for (let k = 0; k < 3; k++) { const y0 = c + (R() - 0.5) * r * 1.2, sg = R() < 0.5 ? 1 : -1; g.beginPath(); g.moveTo(c + sg * r, y0); g.lineTo(c + sg * r * (2.5 + R() * 2), y0 + (R() - 0.5) * 3); g.stroke(); } // splits along the grain
   } else if (i === C.HOLE_METAL || i === C.HOLE_METAL_B) {
     const r = s * (i === C.HOLE_METAL ? 0.22 : 0.18);
     radial(g, c, c, r * 2, [[0, 'rgba(20,18,16,0.7)'], [0.5, 'rgba(30,26,22,0.35)'], [1, 'rgba(30,26,22,0)']]);  // powder burn / soot
@@ -121,21 +126,24 @@ function drawDecal(g, i, s) {
     g.globalCompositeOperation = 'source-atop'; radial(g, c, c, s * 0.4, [[0, 'rgba(60,60,60,0.7)'], [0.7, 'rgba(90,90,90,0.4)'], [0.95, 'rgba(200,200,200,0)']]); g.globalCompositeOperation = 'source-over';
   } else if (i === C.SPRAY || i === C.SPRAY_B) { // travel toward the top of the cell: dense at the bottom, streaked droplets flying up
     const ox = c, oy = s * 0.78;
-    g.fillStyle = 'rgba(255,255,255,0.95)'; blob(g, R, ox, oy, s * 0.06, 14, 0.4); g.fill();
-    const n = i === C.SPRAY ? 70 : 50;
+    g.fillStyle = 'rgba(255,255,255,0.95)'; blob(g, R, ox, oy, s * 0.04, 14, 0.2); g.fill();
+    const n = i === C.SPRAY ? 90 : 70;
     for (let k = 0; k < n; k++) {
-      const a = -Math.PI / 2 + (R() - 0.5) * (i === C.SPRAY ? 1.1 : 1.5), d = s * (0.03 + Math.pow(R(), 0.8) * 0.62), r = s * (0.004 + (1 - d / (s * 0.7)) * R() * 0.022);
+      const a = -Math.PI / 2 + (R() + R() - 1) * (i === C.SPRAY ? 0.8 : 1.1), d = s * (0.03 + Math.pow(R(), 0.7) * 0.64), big = R() < 0.15;
+      const r = s * (0.003 + (1 - d / (s * 0.75)) * R() * (big ? 0.03 : 0.012));
       const x = ox + Math.cos(a) * d, y = oy + Math.sin(a) * d; if (y < s * 0.04 || x < s * 0.04 || x > s * 0.96) continue;
-      g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.ellipse(0, 0, r * (1.6 + d / s * 3), r, 0, 0, 7); g.fill();
-      g.beginPath(); g.moveTo(-r * 0.8, -r * 0.4); g.lineTo(-r * (4 + R() * 5), 0); g.lineTo(-r * 0.8, r * 0.4); g.fill(); g.restore(); // tail points back toward the source
+      g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.ellipse(0, 0, r * (1.1 + R() * d / s * 2.5), r, 0, 0, 7); g.fill();
+      if (R() < 0.35) { g.beginPath(); g.moveTo(-r * 0.6, -r * 0.3); g.lineTo(-r * (2 + R() * 3), 0); g.lineTo(-r * 0.6, r * 0.3); g.fill(); } // short tail back toward the source
+      g.restore();
     }
+    g.fillStyle = 'rgba(255,255,255,0.35)'; for (let k = 0; k < 160; k++) { const a = -Math.PI / 2 + (R() + R() - 1) * 1.3, d = s * (0.05 + R() * 0.55); g.beginPath(); g.arc(ox + Math.cos(a) * d, oy + Math.sin(a) * d, s * (0.002 + R() * 0.003), 0, 7); g.fill(); } // fine mist
   } else if (i === C.RUN) { // starts at the top, runs down, ends in a bead
     g.fillStyle = 'rgba(255,255,255,0.97)';
     for (let t = 0; t < 2; t++) {
-      let x = c + (t ? s * 0.08 : -s * 0.02), w = s * (t ? 0.035 : 0.06); const y1 = s * (t ? 0.62 : 0.9);
-      g.beginPath(); g.moveTo(x - w, s * 0.02);
-      const pts = []; for (let y = s * 0.02; y <= y1; y += s * 0.05) { x += (R() - 0.5) * s * 0.012; pts.push(x); g.lineTo(x - w * (0.5 + 0.5 * (1 - y / y1)), y); }
-      for (let k = pts.length - 1, y = s * 0.02 + k * s * 0.05; k >= 0; k--, y -= s * 0.05) g.lineTo(pts[k] + w * (0.5 + 0.5 * (1 - y / y1)), y);
+      let x = c + (t ? s * 0.1 : -s * 0.03), w = s * (t ? 0.06 : 0.1); const y1 = s * (t ? 0.62 : 0.9);
+      g.beginPath(); g.moveTo(x - w, s * 0.03);
+      const pts = []; for (let y = s * 0.03; y <= y1; y += s * 0.05) { x += (R() - 0.5) * s * 0.012; pts.push(x); g.lineTo(x - w * (0.5 + 0.5 * (1 - y / y1)), y); }
+      for (let k = pts.length - 1, y = s * 0.03 + k * s * 0.05; k >= 0; k--, y -= s * 0.05) g.lineTo(pts[k] + w * (0.5 + 0.5 * (1 - y / y1)), y);
       g.closePath(); g.fill(); g.beginPath(); g.ellipse(pts[pts.length - 1], y1, w * 0.75, w * 1.1, 0, 0, 7); g.fill();
     }
     g.globalCompositeOperation = 'source-atop'; const lg = g.createLinearGradient(0, 0, 0, s); lg.addColorStop(0, 'rgba(80,80,80,0.6)'); lg.addColorStop(1, 'rgba(160,160,160,0.2)'); g.fillStyle = lg; g.fillRect(0, 0, s, s); g.globalCompositeOperation = 'source-over';
@@ -211,7 +219,7 @@ void main() {
 
 // ---------------------------------------------------------------------------------------------------------- pool
 const STRIDE = 20; // aPos 4, aQuat 4, aParm 4, aTint 4, aAnim 4
-const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _q2 = new THREE.Quaternion();
+const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 
 export class DecalPool {
   constructor(scene) {
@@ -278,7 +286,7 @@ export class DecalPool {
     this.time += dt; this.uniforms.uTime.value = this.time;
     const b = this.buffer;
     if (this.dirtyMax >= 0) {
-      b.clearUpdateRanges(); b.addUpdateRange(this.dirtyMin * STRIDE, (this.dirtyMax - this.dirtyMin + 1) * STRIDE); b.needsUpdate = true;
+      addRange(b, this.dirtyMin * STRIDE, (this.dirtyMax - this.dirtyMin + 1) * STRIDE, this.max * STRIDE); b.needsUpdate = true;
       this.dirtyMin = 1e9; this.dirtyMax = -1;
     }
   }
