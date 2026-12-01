@@ -136,6 +136,7 @@ export function createWeaponRig(scene) {
   function displayGun(wi) {
     let g = displayCache.get(wi); if (g) return g;
     const mesh = buildDisplayGun(WEAPONS[wi].id), geo = mesh.geometry;
+    mesh.castShadow = false; // ~3.6k triangles each at full detail: kept out of the flashlight shadow pass (see plan section 10)
     if (!geo.boundingBox) geo.computeBoundingBox();
     const bb = geo.boundingBox, len = bb.max.z - bb.min.z, s = Math.min(1.15, 0.58 / len);
     mesh.scale.setScalar(s); mesh.position.set(-(bb.min.x + bb.max.x) / 2 * s, -(bb.min.y + bb.max.y) / 2 * s, -(bb.min.z + bb.max.z) / 2 * s);
