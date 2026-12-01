@@ -91,9 +91,10 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
       gait: 'shamble', cur: 0, stopDepth: 0.8, climb: 0, climbing: false, climbDur: 2.5, attack: 'swipe', struck: false, stagT: 0, animAcc: 0, animDt: 1 / 72,
       dist: 0, lod: 0, voiceT: 0, painT: 0, clawT: 0, dieT: 0, corpse: -1, cm: null, plank: null, girth: 1, shape: null, shapeInv: null, baseSpeed: 0,
       tintB: -1, tintF: -1, reactF: -1, inside: false, attacking: false, splat: false, floorY: 0, skX: 0, skZ: 0,
+      hold: false, // debug gallery: stands still where it was placed (no walking, turning or attacks) until it dies
     });
   }
-  let aliveCount = 0;
+  let aliveCount = 0, forceRagdoll = false;
 
   // ---- corpses: one manager for bodies inside the room (walls keep them in), one for bodies outside (kept out)
   const cmIn = createCorpses({ ragdolls: MAX_RAGDOLLS, corpses: MAX_CORPSE_ROWS });
@@ -248,7 +249,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     z.lat = (Math.random() - 0.5) * Math.max(0.1, op.w - 0.5); z.depth = AI.lane - Math.random() * AI.laneJitter; z.yaw = Math.atan2(op.n.x, op.n.z);
     z.stopDepth = (z.crawling ? AI.crawlDepth : AI.bashDepth) * z.scale;
     z.climb = 0; z.climbing = false; z.attack = pickWeighted(ZOMBIE_ATTACKS[typeName] || ZOMBIE_ATTACKS.walker) || 'swipe'; z.struck = false;
-    z.frozen = 0; z.chill = 0; z.burn = 0; z.slow = 0; z.fuse = 0; z.fuseDmg = 0; z.lastHand = null; z.flash = 0; z.meleeCd = 0; z.stagT = 0;
+    z.frozen = 0; z.chill = 0; z.burn = 0; z.slow = 0; z.fuse = 0; z.fuseDmg = 0; z.lastHand = null; z.flash = 0; z.meleeCd = 0; z.stagT = 0; z.hold = false;
     z.voiceT = rnd(0.5, VOX.every[1]); z.painT = 0; z.clawT = AI.crawlerClaw * Math.random(); z.dieT = 0; z.corpse = -1; z.cm = null; z.plank = null;
     z.tintB = -1; z.tintF = -1; z.reactF = -1; z.animAcc = Math.random() * 0.03; z.inside = false; z.floorY = 0;
     z.fog = fogAt(z.depth);
@@ -269,6 +270,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     inp.crawl = z.crawling; inp.gait = z.crawling ? 'crawl' : z.gait; inp.severed = z.ds.severed; inp.attackHold = false; inp.attack = z.attack;
     inp.sillDepth = 0; inp.planks = 0; inp.climb = 0; inp.lod = z.lod;
     if (z.frozen > 0) { inp.mode = 'frozen'; return; }
+    if (z.hold) { inp.mode = z.stagT > 0 ? 'stagger' : 'idle'; return; }
     inp.mode = 'walk';
     if (z.state === 'bash' && op) {
       if (z.crawling) inp.mode = 'idle';
@@ -348,7 +350,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
         if (Math.floor(before * 5) !== Math.floor(z.fuse * 5) && ctx.fn.fuseTick) ctx.fn.fuseTick(z.chestB);
         if (z.fuse <= 0) { ctx.fn.explode(z.chestB, 2.0, z.fuseDmg, 0xffa040, z.lastHand); if (!alive(z)) continue; }
       }
-      const stopped = z.frozen > 0, spd = stopped ? 0 : z.speed * (z.slow > 0 ? 0.3 : 1) * (1 - z.chill * 0.6) * (z.stagT > 0 ? 0 : 1);
+      const stopped = z.frozen > 0 || z.hold, spd = stopped ? 0 : z.speed * (z.slow > 0 ? 0.3 : 1) * (1 - z.chill * 0.6) * (z.stagT > 0 ? 0 : 1);
       const op = z.op;
       { const ex = hp.x - z.pos.x, ez = hp.z - z.pos.z; z.dist = Math.sqrt(ex * ex + ez * ez); }
       if (z.state === 'approach' || z.state === 'bash' || z.state === 'enter') aiOutside(z, op, spd, dt, stopped);
@@ -731,7 +733,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
     _dir.normalize();
     const power = o.power || 0.45;
     scaleMask(z.ds.severed, z.pose.s); SK.fk(z.rig, z.pose); // a lethal hit's severed parts go with the body
-    ragdollCap(cm, other);
+    if (forceRagdoll) forceRagdoll = false; else ragdollCap(cm, other); // debug: this one death gets a ragdoll whatever the tier's cap
     const c = corpseStart(cm, z.rig, z.pose, Math.max(1 / 90, z.animDt), p.x, p.y, p.z, _dir.x, _dir.y, _dir.z, power, z, !!o.blast);
     ragdollUncap(cm);
     if (rows[c] >= 0) { freeRow(rows[c]); rows[c] = -1; } // recycled slot
@@ -893,6 +895,7 @@ export function createZombies({ scene, maxZombies = 32, fogColor = null } = {}) 
   return {
     horde, gibs, zombies, spawn, update, render, ray, hurt, kill, bladeHit, bladeInfo, poseNow, clear, dismember, opBusy,
     get alive() { return aliveCount; },
+    get forceRagdoll() { return forceRagdoll; }, set forceRagdoll(v) { forceRagdoll = !!v; }, // debug: the next body becomes a ragdoll
     corpses: { in: cmIn, out: cmOut },
     stats() { let gb = 0; for (const g of gibPool) if (g.active) gb++; return { alive: aliveCount, corpses: corpseCount(), ragdolls: cmIn.activeRagdolls + cmOut.activeRagdolls, gibs: gb, horde: horde.stats() }; },
   };

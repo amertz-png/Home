@@ -21,10 +21,14 @@ import { createFx } from './fx/index.js?v=3';
 import { AudioEngine, createCompatSfx } from './core/audio.js?v=3';
 import { createEnvironment } from './room/environment.js?v=3';
 import { createRacks } from './room/racks.js?v=3';
+import { createDebugPage, debugRequested } from './game/debug.js?v=3';
+import { createDebugTools } from './game/debugTools.js?v=3';
 
 const MAXZ = 32, PLANK_HP = 3;
 const params = new URLSearchParams(location.search);
 // Page options. difficulty and dot are views of the persisted settings (kept for older callers): game code reads `settings`.
+// Debug gallery session overrides (game/debugTools.js; never saved). Declared first: applyMoodQuality reads them at load.
+const dbgFlags = { god: false, infiniteAmmo: false, timeScale: 1, noShadows: false, blackoutOff: false };
 const opt = { depth: false, bot: params.has('bot'), get difficulty() { return settings.difficulty; }, set difficulty(v) { settings.set('difficulty', v); }, get dot() { return settings.aimDot; }, set dot(v) { settings.set('aimDot', v); } };
 
 const renderer = makeRenderer({ alpha: true });
@@ -67,7 +71,7 @@ function applyEnvironment() { // decided at load and in the settings menu, never
   mood.setEnvironment(ctx.quality.env ? envTex : null, MOOD.envIntensity);
   hemi.intensity = ctx.quality.env ? MOOD.hemiIntensity : MOOD.hemiNoEnv;
 }
-function moodQ(q) { return { shadows: q.shadows ? q.shadowMap : 0, shadowEvery: q.shadowEvery, roomShadows: !!q.shadows, points: q.name === 'low' ? MOOD.flashPointsLow : MOOD.flashPoints }; }
+function moodQ(q) { const sh = q.shadows && !dbgFlags.noShadows; return { shadows: sh ? q.shadowMap : 0, shadowEvery: q.shadowEvery, roomShadows: !!sh, points: q.name === 'low' ? MOOD.flashPointsLow : MOOD.flashPoints }; }
 function applyMoodQuality() {
   const q = ctx.quality;
   mood.setQuality({ ...moodQ(q), shaftCards: q.shafts });
@@ -480,6 +484,7 @@ vignette.position.z = -0.3; vignette.renderOrder = 50; camera.add(vignette);
 const _hd = V(), HURT_SND = { gain: 1.2, pitch: 0.7 };
 function hurtPlayer(amount, from) {
   if (G.state !== 'wave' && G.state !== 'intermission') return;
+  if (dbgFlags.god) return; // debug gallery: god mode
   G.hp -= amount; G.lastHurt = time.game; vignette.material.opacity = 0.9; ctx.emit('playerHurt', amount);
   sfx.tone(160, 0.2, { slideTo: 70, gain: 0.35, type: 'sawtooth' });
   // direction: the hit lands from the attacker's side (positional thud close to the head, stronger rumble on that hand)
@@ -775,6 +780,7 @@ function updateHand(h, dt, t) {
     } else {
       if (h.reloadDown) rig.reloadButton(h);
       triggerGun(h, it, w, dt, t);
+      if (dbgFlags.infiniteAmmo && !reloadBusy(h.rl)) { const m = magOf(it); if (it.ammo < m) it.ammo = m; it.reserve = reserveMax(it); } // debug gallery: the magazine never runs down
       if (settings.aimDot) { // red dot on whatever the barrel is pointing at
         aimVectors(h); const wt = wallHit(muzzle, aimDir), hz = rayZombies(muzzle, aimDir, Math.min(wt, 30)), d = hz.length ? hz[0].t : Math.min(wt, 30);
         if (d < 30) { h.dot.position.copy(muzzle).addScaledVector(aimDir, d - 0.02); h.dot.scale.setScalar(0.004 + d * 0.0022); h.dot.visible = true; }
@@ -897,7 +903,7 @@ const nextVolume = () => MOOD.volumeSteps[(nearest(MOOD.volumeSteps, settings.vo
 const menu = (() => {
   const ui = new UIPanel(1.3, 0.86, 1000); ui.mesh.visible = false; ui.mesh.renderOrder = 70; ui.p.mesh.material.depthTest = false; ui.p.mesh.material.toneMapped = false; ui.p.mesh.material.forceSinglePass = true; ui.cursor.material.toneMapped = false; scene.add(ui.mesh);
   Object.assign(ui.theme, { bg: 'rgba(14,10,10,0.94)', btn: '#3a2320', btnOn: '#b3392c', btnHover: '#5a322c' });
-  let page = 'main';
+  let page = 'main', debugPage = null; // debugPage: game/debug.js, attached below once its actions exist
   const W = 1300, H = 860, btn = (x, y, w, label, onClick, on, font = 30) => ({ x, y, w, h: 74, label, onClick, on, font });
   const txt = (c, s, x, y, font, color = '#eef2f5', align = 'left', maxW) => { c.font = font; c.fillStyle = color; c.textAlign = align; c.textBaseline = 'middle'; c.fillText(s, x, y, maxW); };
   // one stylised Touch controller with numbered callouts
@@ -918,6 +924,7 @@ const menu = (() => {
     const tx = x1 + (align === 'left' ? 12 : align === 'right' ? -12 : 0), ty = align === 'center' ? y1 + 24 : y1; txt(c, title, tx, ty - 15, '800 30px system-ui,sans-serif', '#ffffff', align, 290); txt(c, body, tx, ty + 17, '500 25px system-ui,sans-serif', '#c9d0d8', align, 290);
   }
   ui.draw = (c) => {
+    if (page === 'debug') { if (debugPage) debugPage.draw(c); return; }
     if (page === 'main' || page === 'pause' || page === 'over') {
       txt(c, page === 'over' ? 'OVERRUN' : 'BREACH NIGHT', W / 2, 96, '900 96px system-ui,sans-serif', '#ff5a4a', 'center');
       if (page === 'over') {
@@ -965,6 +972,7 @@ const menu = (() => {
     }
   };
   function build() {
+    if (page === 'debug' && debugPage) { ui.buttons = debugPage.buttons(); ui.redraw(); return; }
     const B = [], cx = W / 2 - 300;
     if (page === 'main') {
       B.push(btn(cx, 300, 600, 'START', () => newGame(), () => true, 40));
@@ -995,6 +1003,7 @@ const menu = (() => {
       B.push(btn(L, 522, bw, () => `Body: ${settings.arms === 'arms' ? 'Hands + arms' : 'Hands only'}`, () => { settings.cycle('arms'); }, null, 28));
       B.push(btn(Rx, 522, bw, () => `Floor: ${settings.floor}`, () => { settings.cycle('floor'); }, null, 28));
       B.push(btn(L, 604, bw, () => `Refresh rate: ${settings.refresh} Hz`, () => { settings.cycle('refresh'); }, null, 28));
+      B.push(btn(Rx, 604, bw, 'Debug / test gallery', () => go('debug'), null, 28));
       B.push(btn(60, H - 100, 260, '← BACK', () => go(G.paused ? 'pause' : 'main'), null, 26));
     } else {
       B.push(btn(60, H - 100, 260, '← BACK', () => go(G.paused ? 'pause' : 'main'), null, 26));
@@ -1003,13 +1012,22 @@ const menu = (() => {
     ui.buttons = B; ui.redraw();
   }
   function place() { _say.copy(headDir).setY(0); if (_say.lengthSq() < 0.01) _say.set(0, 0, -1); _say.normalize(); ui.mesh.position.copy(headPos).addScaledVector(_say, 1.5); ui.mesh.position.y = Math.max(1.0, headPos.y - 0.05); ui.mesh.lookAt(headPos.x, ui.mesh.position.y, headPos.z); }
-  function go(p) { page = p; build(); ui.mesh.visible = true; }
+  function go(p) {
+    if (page === 'debug' && p !== 'debug' && debugPage) debugPage.onHide();
+    const enter = p === 'debug' && (page !== 'debug' || !ui.mesh.visible); page = p; build(); ui.mesh.visible = true;
+    if (enter && debugPage) debugPage.onShow();
+  }
   function show(p) { place(); go(p); }
-  function hide() { ui.mesh.visible = false; hands.forEach((h) => { h.laser.visible = false; }); }
+  function hide() { if (page === 'debug' && ui.mesh.visible && debugPage) debugPage.onHide(); ui.mesh.visible = false; hands.forEach((h) => { h.laser.visible = false; }); }
   ctx.on('settingsChanged', () => { if (ui.mesh.visible) ui.redraw(); });
   ctx.on('qualityChanged', () => { if (ui.mesh.visible) ui.redraw(); });
-  return { ui, show, hide, go, build, get visible() { return ui.mesh.visible; }, get page() { return page; } };
+  return { ui, show, hide, go, build, setDebugPage(p) { debugPage = p; }, get visible() { return ui.mesh.visible; }, get page() { return page; } };
 })();
+// Debug / test gallery (Settings > Debug / test gallery, or straight from boot with ?debug=1): game/debug.js draws the page,
+// game/debugTools.js implements its actions on the live game and owns the hit-zone and room debug draws.
+const debugTools = createDebugTools({ scene, ctx, zs, menu, settings, mood, flags: dbgFlags, spawnVariant, giveWeapon, refill, newGame, nextRound, killZombie, wallHit, applyMoodQuality, alive });
+const debugPage = createDebugPage({ ui: menu.ui, theme: menu.ui.theme, actions: debugTools.actions }); menu.setDebugPage(debugPage);
+const bootPage = () => (debugRequested() ? 'debug' : 'main');
 function updateMenu() {
   if (!menu.visible) return;
   if (G.desktop) { camera.getWorldDirection(_b); if (menu.ui.pointAt(headPos, _b) > 0 && hands[0] && hands[0].trigDown) { if (menu.ui.click()) sfx.tone(700, 0.03, { gain: 0.15 }); } return; }
@@ -1047,7 +1065,7 @@ function updateScan(frame, dt) {
   }
   if (!scan.wait && scan.t > 4.5) finishScan(planes);
 }
-function finishScan(planes) { scan = null; applyScan(planes); banner.mesh.visible = false; G.state = 'menu'; menu.show('main'); }
+function finishScan(planes) { scan = null; applyScan(planes); banner.mesh.visible = false; G.state = 'menu'; menu.show(bootPage()); }
 function rescan() {
   const session = renderer.xr.getSession(); if (!session) { applyScan([]); menu.build(); return; }
   menu.hide(); G.state = 'scan'; scan = { t: 0, asked: false, wait: false, session }; say('SCANNING', 'Looking for your walls, doors and windows…', 0);
@@ -1089,7 +1107,9 @@ let lastT = 0;
 renderer.setAnimationLoop((now, frame) => {
   const cpu0 = performance.now(); // main-thread cost of this frame (game JS + render submission) for the perf HUD
   const t = now / 1000, raw = lastT ? t - lastT : 0.016, dt = Math.min(0.05, raw || 0.016); lastT = t; G.t = t;
-  time.t = t; time.dt = dt; if ((G.state === 'wave' || G.state === 'intermission') && !G.paused) time.game += dt; // game seconds stand still while paused or in a menu
+  // the world runs while playing, and behind the debug page (so its spawns walk and bodies fall); debug time scale slows it
+  const debugOpen = menu.visible && menu.page === 'debug', gdt = dt * dbgFlags.timeScale;
+  time.t = t; time.dt = dt; if ((G.state === 'wave' || G.state === 'intermission') && (!G.paused || debugOpen)) time.game += gdt; // game seconds stand still while paused or in a menu
   const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; camera.updateMatrixWorld();
   headPos.setFromMatrixPosition(cam.matrixWorld); { const e = cam.matrixWorld.elements; headDir.set(-e[8], -e[9], -e[10]).normalize(); }
   sfx.setListener(cam); audio.update();
@@ -1104,8 +1124,8 @@ renderer.setAnimationLoop((now, frame) => {
     for (const h of hands) { if (G.desktop || h.ctrl.connected) updateHand(h, dt, t); else h.dot.visible = false; }
     rig.post(dt, t, playing);  // reload timers, moving parts, barrel heat, hands and arms
     updateMenu();
-    if (active && !G.paused) { updateGame(dt, t); updateProjectiles(dt, t); updateZombies(dt, t); updateDrops(dt, t); updateStations(dt, t); }
-    fx.update(dt);
+    if (active && (!G.paused || debugOpen)) { updateGame(gdt, t); updateProjectiles(gdt, t); updateZombies(gdt, t); updateDrops(gdt, t); updateStations(gdt, t); }
+    fx.update(gdt); debugTools.update(); // hit-zone capsules follow the bodies (only while that draw is on)
     for (const q of popups) { if (q.t > 0) { q.t -= dt; q.p.mesh.position.y += dt * 0.55; q.p.mesh.lookAt(headPos); q.p.mesh.material.opacity = Math.min(1, q.t * 3); if (q.t <= 0) q.p.mesh.visible = false; } }
   }
   if (banner.mesh.visible && (bannerGame ? time.game : t) > bannerUntil) banner.mesh.visible = false;
@@ -1211,7 +1231,7 @@ function startDesktop() {
   camera.position.set(0, 1.6, 0); camera.updateMatrixWorld(); headPos.set(0, 1.6, 0); headDir.set(0, 0, -1);
   applyScan([]); G.inv = [{ wi: WI.pistol, tier: 0, ammo: 12, reserve: Infinity }]; equip(hands[0], 0);
   ctx.emit('sessionStart', 'desktop'); env.startAmbience();
-  if (opt.bot) newGame(); else { G.state = 'menu'; menu.show('main'); renderer.domElement.requestPointerLock?.(); }
+  if (opt.bot) newGame(); else { G.state = 'menu'; menu.show(bootPage()); renderer.domElement.requestPointerLock?.(); }
   if (!document.getElementById('xhair')) { const x = document.createElement('div'); x.id = 'xhair'; x.style.cssText = 'position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff;outline:2px solid rgba(0,0,0,.5);z-index:1;pointer-events:none'; document.body.appendChild(x); }
 }
 document.getElementById('enter-ar').onclick = () => enter('immersive-ar');
@@ -1246,4 +1266,4 @@ function spawnVariant(variant, typeName = 'walker', pos = null) {
 function dismember(zIndex, bone) { return zs.dismember(zombies[zIndex], bone); }
 // `horde` keeps the old test surface (pose / commit); the skinned renderer is zs.horde
 const hordeCompat = { pose(z) { if (z.state !== 'dead') zs.poseNow(z); }, commit() {}, get skinned() { return zs.horde; } };
-window.__z = { env, mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, rig, ballistics, refill, holster, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, collectDrop, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook
+window.__z = { debug: { tools: debugTools, page: debugPage, flags: dbgFlags }, env, mood, fx, audio, materials, look, spawnZombie, spawnVariant, dismember, zs, horde: hordeCompat, buildGun, rig, ballistics, refill, holster, THREE, G, R, zombies, hands, opt, WEAPONS, WI, menu, giveWeapon, interact, equip, newGame, collectDrop, applyScan, scene, camera, renderer, room, ctx, settings, perf, setTier, drops, get alive() { return zs.alive; } }; // test hook
