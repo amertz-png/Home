@@ -429,6 +429,7 @@ Run time on this 4-core host: ~17 min in all (rounds 1–3 ~10 min on the deskto
 - Ending the headset session left the ambience beds (room tone, wind, the opening beds) playing on the flat page: the session `end` handler now suspends the AudioContext; `enter()` / `startDesktop()` resume it (`sfx.resume()`), so re-entry gets its ambience back (checked in IWER: `suspended` after the end, `running` with the beds after re-entry).
 - The hurt vignette (a near full-screen blended quad per eye) was drawn every frame at opacity 0; it is now hidden below opacity 0.004 and shown again by `hurtPlayer` (one draw call less per eye, checked in IWER).
 - Governor pre-warm: the forced first use of every pre-warmed program moved out of the scan-end pass into `finishPrewarm` (above, section 6); the docs now give the real count (~77 programs, not ~25).
+- Full suite run twice after these fixes, every script passing with no page errors (the only console errors are the three intentional 404s of `audio.verify.mjs`'s missing-sample check); `perf.measure.mjs --only XR_G_govstep` re-run: step frame 7.2 ms, 0 programs linked.
 - Nuke kills rolling no power-up and setting off no bloater is intended (bug 13 in section 0.5, "nuke kills chained bloater explosions for points and rolled for drops"): now recorded with the power-up rule in `ARCHITECTURE.md` section 9.
 
 ## 8. Assets the owner needs to source
