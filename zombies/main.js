@@ -86,7 +86,7 @@ const imp = fx.impacts, glow = fx.glow, smoke = fx.solid;
 // guns, hands and arms (weapon/rig.js: models, handling, reloads, player/hands.js) and hitscan ballistics (weapon/fire.js)
 const rig = createWeaponRig(scene), ballistics = createBallistics();
 applyEnvironment(); applyMoodQuality();
-ctx.on('qualityChanged', () => { fx.setQuality(ctx.quality); audio.setQuality(ctx.quality); applyMoodQuality(); setGunQuality(ctx.quality); });
+ctx.on('qualityChanged', (name, source) => { fx.setQuality(ctx.quality); audio.setQuality(ctx.quality); applyMoodQuality(); if (source !== 'governor') setGunQuality(ctx.quality); }); // no gun shader variants compiled mid-wave
 ctx.on('settingsChanged', (key) => {
   if (key === 'blackout') mood.setBlackout(settings.blackout, 0.6);
   if (key === 'volume') audio.setVolume(settings.volume);
@@ -374,7 +374,7 @@ function collectDrop(d) {
   if (d.life <= 0) return; // already taken this frame (head and hand can both be in reach)
   d.life = 0; d.p.mesh.visible = false; const P = POWERUPS[d.kind];
   say(P.name, '', 2.2, '#' + P.color.toString(16).padStart(6, '0')); audio.play('ui.perk');
-  if (d.kind === 'ammo') G.inv.forEach((it) => { if (WEAPONS[it.wi].kind !== 'melee') fill(it); });
+  if (d.kind === 'ammo') G.inv.forEach(refillInPlace);
   if (d.kind === 'insta') G.insta = time.game + P.time;
   if (d.kind === 'double') G.double = time.game + P.time;
   if (d.kind === 'boards') { repairAll(); award(P.points); }
@@ -424,6 +424,12 @@ const dmgOf = (it) => WEAPONS[it.wi].dmg * BENCH_MULT[it.tier];
 function refill(it) {
   const held = hands.filter((x) => x.slot >= 0 && G.inv[x.slot] === it); held.forEach((x) => rig.release(x));
   if (WEAPONS[it.wi].kind !== 'melee') fill(it); held.forEach((x) => rig.equip(x, true));
+}
+// Max Ammo: the same, but a held gun keeps its model, handling and two-hand grip (only its reload machine restarts).
+const fillGun = (it) => { if (WEAPONS[it.wi].kind !== 'melee') fill(it); };
+function refillInPlace(it) {
+  const held = hands.find((x) => x.slot >= 0 && G.inv[x.slot] === it);
+  if (held) rig.resetReload(held, fillGun); else fillGun(it);
 }
 function giveWeapon(wi, h) { // returns the inventory item; swaps out a gun if the bag is full
   const w = WEAPONS[wi]; let it = G.inv.find((q) => q.wi === wi); const fresh = !it;
@@ -764,6 +770,9 @@ function say(title, sub = '', secs = 3, color = '#ffffff') {
   banner.mesh.visible = true; bannerGame = G.state === 'wave' || G.state === 'intermission'; bannerUntil = secs > 0 ? (bannerGame ? time.game : time.t) + secs : Infinity;
 }
 function clearField() {
+  // the hands let go of the old game's weapons first (any reload undone on the OLD items): their reload machines must
+  // never be aborted onto a new game's inventory (newGame replaces G.inv, then re-equips)
+  hands.forEach((h) => equip(h, h.slot, true));
   zs.clear();
   projs.forEach((p) => { p.life = 0; p.hole = 0; p.g.visible = false; }); drops.forEach((d) => { d.life = 0; d.p.mesh.visible = false; }); prompt.mesh.visible = false; banner.mesh.visible = false;
 }

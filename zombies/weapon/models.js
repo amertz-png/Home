@@ -1307,7 +1307,8 @@ function staticMaterial(key) {
   if (!shared.U) shared.U = makeUniforms();
   m = litMaterial(key, samples, shared.U, false); shared.static.set(k, m); return m;
 }
-function displayMaterial() { const k = String(samples); let m = shared.display.get(k); if (!m) { m = litMaterial('poly', samples, null, true); shared.display.set(k, m); } return m; }
+// rack / crate guns are small on screen: one triplanar sample whatever the quality (a third of the held guns' fetches)
+function displayMaterial() { let m = shared.display.get('1'); if (!m) { m = litMaterial('poly', 1, null, true); shared.display.set('1', m); } return m; }
 
 // ===================================================================================================== public API
 function resolveMotion(id, name) {
@@ -1335,7 +1336,7 @@ export function buildGun(weaponId, tier = 0, opts = {}) {
   for (const h of A.held) {
     const mat = h.key === 'glow' ? glowMaterial(G) : litMaterial(h.key, n, U, false);
     const mesh = new THREE.SkinnedMesh(h.geo, mat); mesh.name = `${weaponId}.${h.key}`;
-    mesh.bind(skeleton, new THREE.Matrix4()); mesh.frustumCulled = false; mesh.castShadow = h.key !== 'glow'; mesh.receiveShadow = false;
+    mesh.bind(skeleton, new THREE.Matrix4()); mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = false; // held: always behind the muzzle flashlight, so never in its shadow pass
     root.add(mesh); mats.push(mat); drawCalls++;
   }
   // anchors

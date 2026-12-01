@@ -16,6 +16,8 @@
 //                                               (none for an empty slot), re-attaches the reload machine (force false:
 //                                               keep the state when the hand still holds the same gun)
 //   rig.release(h)                              before a weapon leaves the hand: aborts its reload, lets go of grabs
+//                                               (a slide this hand held back on the other gun goes forward)
+//   rig.resetReload(h, fillFn)                  refill the held item in place (Max Ammo): abort, fillFn(it), re-attach
 //   rig.pre(dt, playing, cam) / rig.post(dt, t, playing)
 //   rig.fired(h, w)                             once per shot: recoil impulse, haptics (both hands when two-handed), heat
 //   rig.reloadButton(h)                         A / X (R on the desktop): manual step, or the assisted reload
@@ -29,7 +31,7 @@ import * as THREE from 'three';
 import { ctx } from '../core/ctx.js?v=3';
 import { WEAPONS, RELOAD_AUDIO, shotFxOf } from '../data/weapons.js?v=3';
 import { RELOAD_GLOBAL } from '../data/handling.js?v=3';
-import { GUN_HOLD, REACH } from '../data/hands.js?v=3';
+import { GUN_HOLD, REACH, PUSH } from '../data/hands.js?v=3';
 import { buildGun, buildDisplayGun, buildSpareMag, applyPartState, disposeGun } from './models.js?v=3';
 import * as H from './handling.js?v=3';
 import * as RL from './reload.js?v=3';
@@ -68,7 +70,7 @@ export function createWeaponRig(scene) {
   // ------------------------------------------------------------------------------------------------ hands
   function initHand(h) {
     Object.assign(h, {
-      hs: H.createHandling(), hin: H.createInput(), rl: null, ps: makeParts(), push: V(), heat: 0, wispT: 0, spinA: 0, portOpen: 0,
+      hs: H.createHandling(), hin: H.createInput(), rl: null, ps: makeParts(), push: V(), pitch: 0, heat: 0, wispT: 0, spinA: 0, portOpen: 0,
       mz: V(), md: V().set(0, 0, -1), mu: V().set(0, 1, 0), mr: V().set(1, 0, 0), mo: V(), lastDir: V().set(0, 0, -1), turnRate: 0,
       src: { ray: { position: V(), quaternion: Q() } }, palm: V(), palmQ: Q(), trigV: 0, gripV: 0,
       twoHand: false, supporting: null, holding: null, racking: null, rackStart: V(), pumpZ0: 0, pumpDisp: 0, rackPull: 0,
@@ -99,8 +101,10 @@ export function createWeaponRig(scene) {
   function modelFor(h, it) {
     const w = WEAPONS[it.wi], key = it.wi * 4 + it.tier; let m = h.models.get(key);
     if (!m) {
-      m = buildGun(w.id, it.tier); m.userData.rigInfo = rigInfo(m, w); h.models.set(key, m); h.root.add(m);
+      m = buildGun(w.id, it.tier); m.userData.rigInfo = rigInfo(m, w); h.models.set(key, m);
+      for (let t = 0; t < it.tier; t++) { const lo = h.models.get(it.wi * 4 + t); if (lo) { lo.removeFromParent(); disposeGun(lo); h.models.delete(it.wi * 4 + t); } } // tiers never go down
     }
+    if (m.parent !== h.root) h.root.add(m);
     return m;
   }
   function rigInfo(m, w) { // static facts read every frame, from the rest pose
@@ -108,7 +112,7 @@ export function createWeaponRig(scene) {
     const local = (o) => (o ? o.getWorldPosition(V()).applyMatrix4(inv) : null);
     const keys = w.kind === 'melee' ? BLADE_KEYS : SAMPLE_KEYS, samples = [];
     for (const k of keys) { const p = local(A[k]); if (p) samples.push(p); }
-    const info = { samples, muzzle: local(A.muzzle), support: local(A.gripSupport), stock: local(A.stockEnd), gripInv: null };
+    const info = { samples, grip: local(A.gripMain) || new THREE.Vector3(), muzzle: local(A.muzzle), support: local(A.gripSupport), stock: local(A.stockEnd), gripInv: null };
     if (A.gripMain) { A.gripMain.updateWorldMatrix(true, false); info.gripInv = new THREE.Matrix4().multiplyMatrices(inv, A.gripMain.matrixWorld).invert(); }
     if (w.kind !== 'melee' && !geomSynced.has(w.id)) { // the hand grabs the model's fore-end: steer two-hand aim toward exactly that point
       geomSynced.add(w.id); H.setGeometry(H.paramsFor(w), info.support ? info.support.toArray() : null, info.stock ? info.stock.toArray() : null);
@@ -118,8 +122,8 @@ export function createWeaponRig(scene) {
   function equip(h, force = true) {
     const it = itemOf(h);
     if (!force && it && h.model && h.rl.wi === it.wi && h.model === h.models.get(it.wi * 4 + it.tier)) { h.side = sideOf(h); return; } // same gun: keep its state
-    h.models.forEach((g) => { g.visible = false; });
-    h.gun = null; h.model = null; h.wi = -1; h.twoHand = false; h.push.set(0, 0, 0); h.heat = 0; h.portOpen = 0; h.spinA = 0;
+    h.models.forEach((g) => { g.visible = false; if (g.parent) g.removeFromParent(); }); // cached but out of the scene graph (no matrix updates)
+    h.gun = null; h.model = null; h.wi = -1; h.twoHand = false; h.push.set(0, 0, 0); h.pitch = 0; h.heat = 0; h.portOpen = 0; h.spinA = 0;
     if (!it) { h.side = sideOf(h); return; }
     RL.normalize(it);
     const m = modelFor(h, it), w = WEAPONS[it.wi]; m.visible = true; h.gun = m; h.model = m; h.wi = it.wi; h.side = sideOf(h);
@@ -129,8 +133,22 @@ export function createWeaponRig(scene) {
   }
   function release(h) {
     const it = itemOf(h); if (it && h.rl.p) RL.abort(h.rl, it);
-    for (const x of ctx.hands) { if (x.supporting === h) letGo(x); if (x.holding === h) { x.holding = null; h.rl.holding = false; } if (x.racking === h) x.racking = null; }
-    if (h.supporting) letGo(h); h.holding = null; h.racking = null;
+    for (const x of ctx.hands) { if (x.supporting === h) letGo(x); if (x.holding === h) { x.holding = null; h.rl.holding = false; } if (x.racking === h) { x.racking = null; x.rackPull = 0; } }
+    letOffHand(h); if (h.supporting) letGo(h);
+  }
+  // this hand stops working the other gun: a slide it was holding back goes forward, a magazine it carried is gone
+  function letOffHand(h) {
+    const g = h.racking; if (g) { const gi = itemOf(g); if (gi && g.rl.p && g.rl.slideBack) RL.releaseSlide(g.rl, gi); h.racking = null; h.rackPull = 0; }
+    if (h.holding) { h.holding.rl.holding = false; h.holding = null; }
+  }
+  // Max Ammo and similar: the item in this hand was just refilled by the caller's fill(): any reload in progress is
+  // undone first (abort), then the machine re-reads the full gun, keeping the model, handling and a two-hand grip.
+  function resetReload(h, refillFn) {
+    const it = itemOf(h); if (!it) return;
+    if (h.rl.p) RL.abort(h.rl, it);
+    for (const x of ctx.hands) { if (x.holding === h) { x.holding = null; h.rl.holding = false; } if (x.racking === h) { x.racking = null; x.rackPull = 0; } }
+    refillFn(it);
+    if (isGun(it) && h.rl.p) { RL.attach(h.rl, it); h.rl.autoCycle = assisted(); }
   }
   function letGo(o) { const g = o.supporting; if (g) g.twoHand = false; o.supporting = null; }
   function displayGun(wi) {
@@ -160,10 +178,36 @@ export function createWeaponRig(scene) {
       k++; pl.centre.copy(p.mesh.position).applyMatrix4(op.group.matrix); pl.normal.copy(op.n); pl.axis.copy(op.right); pl.halfW = op.w / 2 + 0.15; planes.push(pl);
     }
   }
-  function pushGun(h, wPos, wQuat, samples) { // world correction (h.push) that keeps every sample point out of the walls / boards
-    const n = Math.min(samples.length, pts.length);
-    for (let i = 0; i < n; i++) pts[i].copy(samples[i]).applyQuaternion(wQuat).add(wPos);
-    if (planes.length) hands3d.pushOut(pts, planes, h.push, n); else h.push.set(0, 0, 0);
+  // Keeps every sample point of a held gun / blade out of the walls, floor and boards. The gun slides at most
+  // PUSH.maxShift off the controller (h.push, world); past that it pitches about the grip (high or low ready). The pitch is
+  // applied to wPos / wQuat in place (rotation _pr about the world pivot _pp); returns it (radians, 0 = none).
+  const _pr = Q(), _pp = V(), _pax = V(), _pt = V();
+  function placePts(wPos, wQuat, samples, n, a) {
+    if (a) _pr.setFromAxisAngle(_pax, a);
+    for (let i = 0; i < n; i++) { pts[i].copy(samples[i]).applyQuaternion(wQuat).add(wPos); if (a) pts[i].sub(_pp).applyQuaternion(_pr).add(_pp); }
+  }
+  function pushGun(h, wPos, wQuat, info, dt) {
+    const samples = info.samples, n = Math.min(samples.length, pts.length);
+    if (!planes.length) { h.push.set(0, 0, 0); h.pitch = 0; return 0; }
+    _pp.copy(info.grip).applyQuaternion(wQuat).add(wPos); _pax.set(1, 0, 0).applyQuaternion(wQuat); // pivot: the grip; axis: the gun's right
+    const max = PUSH.maxShift;
+    placePts(wPos, wQuat, samples, n, 0);
+    let target = 0, best = hands3d.pushSolve(pts, planes, _pt, n, _pp).length();
+    for (let a = PUSH.pitchStep; best > max && a <= PUSH.pitchMax + 1e-6; a += PUSH.pitchStep) {
+      for (let k = 0; k < 2 && best > max; k++) { // muzzle up first, then down
+        const sa = k ? -a : a; placePts(wPos, wQuat, samples, n, sa);
+        const l = hands3d.pushSolve(pts, planes, _pt, n, _pp).length(); if (l < best - 1e-4) { best = l; target = sa; }
+      }
+    }
+    // raising is immediate (never inside a wall), lowering relaxes; a flip of side jumps
+    const cur = h.pitch; let a = target;
+    if (cur !== 0 && (target === 0 || (Math.sign(target) === Math.sign(cur) && Math.abs(target) < Math.abs(cur)))) { a = cur + (target - cur) * (1 - Math.exp(-PUSH.relax * dt)); if (Math.abs(a) < 2e-3 && target === 0) a = 0; }
+    h.pitch = a;
+    placePts(wPos, wQuat, samples, n, a);
+    hands3d.pushOut(pts, planes, h.push, n, _pp);
+    if (h.push.lengthSq() > max * max) h.push.setLength(max); // the last resort: a little clipping beats leaving the hand
+    if (a) { _pr.setFromAxisAngle(_pax, a); wPos.sub(_pp).applyQuaternion(_pr).add(_pp); wQuat.premultiply(_pr); }
+    return a;
   }
 
   // ------------------------------------------------------------------------------------------------ pre
@@ -199,7 +243,7 @@ export function createWeaponRig(scene) {
     for (const h of hands) {
       const it = itemOf(h); if (!it || !h.gun) continue;
       const w = WEAPONS[it.wi];
-      if (w.kind === 'melee') { poseBlade(h); continue; }
+      if (w.kind === 'melee') { poseBlade(h, dt); continue; }
       const p = H.paramsFor(w), inp = h.hin, hs = h.hs;
       inp.params = p; h.src.ray.position.toArray(inp.mainPos); h.src.ray.quaternion.toArray(inp.mainQuat);
       _head.toArray(inp.headPos); _headQ.toArray(inp.headQuat); inp.left = h.side === 'left'; inp.weight = ctx.settings.weight;
@@ -209,11 +253,17 @@ export function createWeaponRig(scene) {
       inp.supportGrip = h.twoHand;
       H.step(hs, inp, dt);
       _v.fromArray(hs.pos); _q.fromArray(hs.quat);
-      pushGun(h, _v, _q, h.gun.userData.rigInfo.samples);
-      h.gun.position.fromArray(hs.localPos); h.gun.quaternion.fromArray(hs.localQuat);
-      if (h.push.lengthSq() > 0) { _q2.copy(h.src.ray.quaternion).invert(); h.gun.position.add(_v2.copy(h.push).applyQuaternion(_q2)); }
+      const pitch = pushGun(h, _v, _q, h.gun.userData.rigInfo, dt);
+      h.mz.fromArray(hs.muzzlePos); h.md.fromArray(hs.muzzleDir); h.mu.fromArray(hs.muzzleUp);
+      if (pitch) { // pitched about the grip by the wall: the gun and its muzzle in world, then back to aim space
+        h.mz.sub(_pp).applyQuaternion(_pr).add(_pp); h.md.applyQuaternion(_pr); h.mu.applyQuaternion(_pr);
+        _m.compose(_v2.copy(_v).add(h.push), _q, _one); _m2.copy(h.aim.matrixWorld).invert().multiply(_m); _m2.decompose(h.gun.position, h.gun.quaternion, _ws);
+      } else {
+        h.gun.position.fromArray(hs.localPos); h.gun.quaternion.fromArray(hs.localQuat);
+        if (h.push.lengthSq() > 0) { _q2.copy(h.src.ray.quaternion).invert(); h.gun.position.add(_v2.copy(h.push).applyQuaternion(_q2)); }
+      }
       h.mo.copy(_v).add(h.push);
-      h.mz.fromArray(hs.muzzlePos).add(h.push); h.md.fromArray(hs.muzzleDir); h.mu.fromArray(hs.muzzleUp); h.mr.crossVectors(h.md, h.mu).normalize();
+      h.mz.add(h.push); h.mr.crossVectors(h.md, h.mu).normalize();
       h.turnRate = Math.acos(Math.min(1, Math.max(-1, h.md.dot(h.lastDir)))) / Math.max(dt, 1e-3); h.lastDir.copy(h.md);
     }
     if (!playing) return;
@@ -224,11 +274,11 @@ export function createWeaponRig(scene) {
 
   // blade in the hand at the controller grip (grip space), kept out of the walls
   const _bp = V(), _bq = Q();
-  function poseBlade(h) {
+  function poseBlade(h, dt) {
     const m = h.gun, info = m.userData.rigInfo;
     if (!info.gripInv || !hands3d.holdPose(h.side, GUN_HOLD.blade, h.src, _bp, _bq)) return;
     _m.compose(_bp, _bq, _one).multiply(info.gripInv);                  // blade root world
-    _m.decompose(_v, _q, _ws); pushGun(h, _v, _q, info.samples); _v.add(h.push);
+    _m.decompose(_v, _q, _ws); pushGun(h, _v, _q, info, dt); _v.add(h.push);
     _m.compose(_v, _q, _one); _m2.copy(h.aim.matrixWorld).invert().multiply(_m); _m2.decompose(m.position, m.quaternion, _ws);
     h.mo.copy(_v); h.md.set(0, 0, -1).applyQuaternion(_q); h.mu.set(0, 1, 0).applyQuaternion(_q); h.mr.crossVectors(h.md, h.mu);
     m.visible = !h.bladeHidden;
@@ -282,7 +332,7 @@ export function createWeaponRig(scene) {
     if (A.magwell && needsFeed(g, it) && !(o && o.holding === g)) {
       A.magwell.getWorldPosition(_v);
       if (inBelt(_v)) {
-        if ((g.dipT -= dt) <= 0) { g.dipT = REACH.dipEvery; RL.insertMag(r, it, true); }
+        if ((g.dipT -= dt) <= 0) g.dipT = RL.insertMag(r, it, true) ? REACH.dipEvery : Infinity; // a failed dip (no reserve): one deny per dip
       } else g.dipT = 0;
     }
     // revolver / break action: muzzle up dumps the empties; a flick of the wrist snaps it shut
@@ -300,6 +350,7 @@ export function createWeaponRig(scene) {
     if (k.feed === 'detach') {
       if (k.open === 'lid' && r.isOpen && r.magIn) RL.closeAction(r, it);
       else if (r.magIn && (r.slideLocked || r.slideBack) && it.ammo > 0) RL.releaseSlide(r, it);        // slide release
+      else if (r.magIn && r.p.chamber && k.action && !it.chambered && it.ammo > 0) { if (RL.pullSlide(r, it)) RL.releaseSlide(r, it); } // one-handed rack
       else if (r.magIn || (k.open === 'lid' && !r.isOpen)) RL.pressMagRelease(r, it);
     } else if (k.open) { if (!r.isOpen) RL.pressMagRelease(r, it); else RL.closeAction(r, it); }
     else if (r.slideBack) RL.releaseSlide(r, it);
@@ -429,7 +480,7 @@ export function createWeaponRig(scene) {
   }
 
   return {
-    get hands() { return hands3d; }, planes, initHand, disposeHand, equip, release, pre, post, fired, reloadButton, assisted, meleeHit, bladeSeg, hint, hintLabels, displayGun,
+    get hands() { return hands3d; }, planes, initHand, disposeHand, equip, release, resetReload, pre, post, fired, reloadButton, assisted, meleeHit, bladeSeg, hint, hintLabels, displayGun,
     other, itemOf,
   };
 }

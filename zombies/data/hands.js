@@ -152,6 +152,11 @@ export const PUSH = {
   depth: 0.45,                   // points deeper than this behind a plane are on its far side: ignored (doorways, the yard)
   relax: 9,                      // the correction eases back at this rate (1/s) when it is no longer needed; pushing is immediate
   iterations: 4,                 // projection passes over the planes (corners need 2)
+  // held guns / blades (weapon/rig.js): the gun never slides more than maxShift off the controller. Past that, it pitches
+  // about the grip (muzzle up = high ready, or down = low ready, whichever needs less) in pitchStep increments up to
+  // pitchMax; the pitch is immediate and relaxes at relax. refDepth: a plane counts while the grip is less than this
+  // behind it (scan error), whatever depth the barrel reaches.
+  maxShift: 0.11, pitchStep: 0.12, pitchMax: 1.4, refDepth: 0.12,
 };
 
 // How the hands hold and work the weapons (read by weapon/rig.js). Poses are names from POSES above.

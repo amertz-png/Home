@@ -67,7 +67,8 @@ export const SHOT_FX = {
   gl: { heatPerShot: 0.1 }, xbow: { heatPerShot: 0, glowAt: 2 }, plasma: { heatPerShot: 0.04, smokeAt: 2 }, disc: { heatPerShot: 0, glowAt: 2 }, arc: { heatPerShot: 0.08, smokeAt: 2 },
   rail: { heatPerShot: 0.35, smokeAt: 2, heatCool: 0.3 }, orb: { heatPerShot: 0, glowAt: 2 },
 };
-export function shotFxOf(id) { return SHOT_FX[id] ? Object.assign({}, SHOT_FX_DEFAULT, SHOT_FX[id]) : SHOT_FX_DEFAULT; }
+const SHOT_FX_CACHE = new Map(); // merged once per id: read every frame per held gun (no per-frame allocation)
+export function shotFxOf(id) { let f = SHOT_FX_CACHE.get(id); if (!f) { f = SHOT_FX[id] ? Object.assign({}, SHOT_FX_DEFAULT, SHOT_FX[id]) : SHOT_FX_DEFAULT; SHOT_FX_CACHE.set(id, f); } return f; }
 
 // ---------------------------------------------------------------------------------------------------- reload audio
 // Every reload event of weapon/reload.js -> a named foley event of core/audio.js (foley.<name>) with an optional pitch

@@ -38,6 +38,10 @@
 //               every plane whose rectangle it is over (points more than PUSH.depth behind a plane are on its far side and
 //               ignored). Pushing is immediate (never a frame behind a wall); releasing eases back at PUSH.relax using
 //               the dt of the last update(). Offset the gun (and its attached hands) by out.
+//       ref     optional Vector3 (the holding hand / grip): when given, a plane is used only while ref is on its near
+//               side (less than PUSH.refDepth behind it) and then EVERY point over its rectangle counts, however deep:
+//               a long barrel never "pops" through a wall once its muzzle passes PUSH.depth (the per-point rule).
+//   hands.pushSolve(points, planes, out, count, ref) -> out   the correction needed now (no easing, no state)
 //   hands.holdPose(side, poseName, src, outPos, outQuat) -> bool   world pose of an anchor held in that pose with the hand left
 //                                    exactly at its controller (src as in update): place a blade or a carried magazine there
 //   hands.gripPose(side, src, outPos, outQuat) -> bool   controller grip-space pose (the palm) from a ray / grip source
@@ -485,7 +489,7 @@ export function createHands(scene, { materials = sharedMaterials, quality = null
   const group = new THREE.Group(); group.name = 'playerHands';
   const handMesh = new THREE.SkinnedMesh(geo.hands, gloveMat), armMesh = new THREE.SkinnedMesh(geo.arms, clothMat);
   for (const [m, sk, name] of [[handMesh, handSkel, 'gloves'], [armMesh, armSkel, 'sleeves']]) {
-    m.name = name; m.bind(sk, new THREE.Matrix4()); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; group.add(m);
+    m.name = name; m.bind(sk, new THREE.Matrix4()); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; group.add(m); // behind the muzzle flashlight: no shadow pass
   }
   group.visible = false; // until the first update() has written the bones
   scene.add(group);
@@ -718,14 +722,15 @@ export function createHands(scene, { materials = sharedMaterials, quality = null
       return best;
     },
 
-    pushOut(points, planes, out, count = points.length) {
+    pushOut(points, planes, out, count = points.length, ref = null) {
       _prev.copy(out);                                   // the previous correction
-      out.set(0, 0, 0); solvePush(points, count, planes, out);   // what is needed now
+      out.set(0, 0, 0); solvePush(points, count, planes, out, ref);   // what is needed now
       // ease the previous correction toward it, then re-impose the constraints (pushing is never smoothed)
       out.copy(_prev.lerp(out, 1 - Math.exp(-PUSH.relax * lastDt)));
-      solvePush(points, count, planes, out);
+      solvePush(points, count, planes, out, ref);
       return out;
     },
+    pushSolve(points, planes, out, count = points.length, ref = null) { out.set(0, 0, 0); return solvePush(points, count, planes, out, ref); },
 
     // Where an object held in pose `name` by this hand must be so the hand stays exactly at its controller (the inverse
     // of the pose's fit applied to the free-hand wrist): blades, carried magazines. src as in update(). false = no pose.
@@ -751,12 +756,13 @@ export function createHands(scene, { materials = sharedMaterials, quality = null
 
 // Pushes `c` (a correction added to every point) until each point is >= margin in front of every plane it is over.
 const _prev = new THREE.Vector3(), _pa = new THREE.Vector3(), _pb = new THREE.Vector3(), _pr = new THREE.Vector3(), _pu = new THREE.Vector3(0, 1, 0);
-function solvePush(points, count, planes, c) {
-  const M = PUSH.margin, E = PUSH.edge, D = PUSH.depth;
+function solvePush(points, count, planes, c, ref = null) {
+  const M = PUSH.margin, E = PUSH.edge, D = ref ? Infinity : PUSH.depth;
   for (let it = 0; it < PUSH.iterations; it++) {
     let moved = false;
     for (let j = 0; j < planes.length; j++) {
       const pl = planes[j], n = pl.normal, ctr = pl.centre;
+      if (ref && _pr.subVectors(ref, ctr).dot(n) < -PUSH.refDepth) continue; // the hand is on its far side (reaching through)
       if (pl.axis) _pa.copy(pl.axis); else if (Math.abs(n.y) > 0.9) _pa.set(1, 0, 0); else _pa.crossVectors(_pu, n);
       _pa.addScaledVector(n, -_pa.dot(n)).normalize(); _pb.crossVectors(n, _pa);
       const hw = pl.halfW + E, hh = pl.halfH + E, cn = c.dot(n);
