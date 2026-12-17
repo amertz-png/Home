@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gander night shift</title>
-<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. A scanner screen photographs real parked cars, outlines the car, identifies make and model and rolls its game stats (security, tracker, condition, fence value). Stored cars are registered so no other player can take them. You pop the locks in a timing mini-game and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. Each car gets a studio-style cutout image. Players sell cars to each other for game cash at a fixed price or by auction, or sell to the shop. Garage customization, leaderboard and logbook.">
+<meta name="claude:search" content="Gander is an original car-spotting game on a phone-style screen. You photograph real parked cars; the scanner outlines the car, names its make and model, cuts it out as a studio image and rolls game stats. Stored cars are registered to you, shown as a turnable 3D model in your garage, and can be customized, sold to a shop, or traded with other players at a fixed price or by auction for game cash. Lock timing mini-game, heat, wish lists, leaderboard. Dark asphalt look with sodium-amber light.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Big+Shoulders+Display:wght@700;900&display=swap" rel="stylesheet">
 <style>
@@ -163,6 +163,13 @@ button.bay:hover{border-color:var(--sodium)}
 .pcar i{position:absolute;inset:0}
 .bay .pcar{margin:2px 0 8px}
 .hero{display:block;width:100%;max-height:190px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+
+/* Garage 3D viewer */
+.v3d{height:224px;border-radius:6px;background:radial-gradient(120% 100% at 50% 40%,#f7f5f0,#d6d3cb);display:grid;place-items:center;color:#4a4853;font-size:13px;text-align:center;overflow:hidden}
+.v3d.off{padding:16px}
+.v3d canvas:focus-visible{outline:2px solid var(--sodium)}
+.cutnote{font-size:12px;color:var(--dim)}
+.cutnote.hd{color:var(--clear)}
 
 /* Player market */
 .seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:6px;overflow:hidden}
@@ -333,6 +340,7 @@ button.bay:hover{border-color:var(--sodium)}
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
 
+<script src="car3d.js"></script>
 <script>
 'use strict';
 /* ---------- Data: every make, model and buyer here is invented ---------- */
@@ -406,14 +414,15 @@ const COLOR_HEX={white:'#e6dfcd',black:'#34323e',gray:'#646a78',silver:'#a9adb6'
 const COLORS=Object.keys(COLOR_HEX);
 const ID_PROMPT=`You identify cars for a car-spotting game. Look at the photo and pick the single most prominent car, truck, van or SUV. Do not describe people or the location.
 Reply with JSON only, in exactly this shape:
-{"car":true,"make":"","model":"","trim":"","shape":"hatch|sedan|coupe|suv|truck|van","cls":"Economy|Sedan|Van|Utility|Tuner|Sport|Luxury|Classic|Exotic","color":"white|black|gray|silver|red|blue|green|yellow|orange|brown","hex":"#rrggbb","year":2015,"cond":80,"plate":"","plateBox":[0.4,0.6,0.5,0.64],"box":[0.1,0.2,0.9,0.8],"outline":[[0.1,0.5],[0.2,0.3]]}
+{"car":true,"make":"","model":"","trim":"","shape":"hatch|sedan|coupe|suv|truck|van","cls":"Economy|Sedan|Van|Utility|Tuner|Sport|Luxury|Classic|Exotic","color":"white|black|gray|silver|red|blue|green|yellow|orange|brown","hex":"#rrggbb","year":2015,"cond":80,"plate":"","plateBox":[0.4,0.6,0.5,0.64],"box":[0.1,0.2,0.9,0.8],"outline":[[0.1,0.5],[0.2,0.3]],"spec":{"len":4371,"wid":1900,"hgt":1635,"wb":2660,"wheel":720,"clear":210,"hood":0.3,"wsTop":0.42,"roofEnd":0.86,"tail":0.98,"belt":0.6,"rearRoof":0.92,"deck":0.6,"doors":4,"roofHex":"","wheelHex":"#b8bcc2","grille":"slats|mesh|split|none","lamps":"slim|block|round","tails":"bar|horizontal|vertical|round","spokes":5,"steelWheels":false,"cladding":false,"trim":"chrome|black|body","rails":false,"exhausts":1}}
 make and model are the real manufacturer and model name. trim is the trim level or variant if badges or styling show it, else "".
 cls is the game class: Economy = small budget car; Sedan = ordinary family car or crossover; Van = van or minivan; Utility = pickup or large off-road SUV; Tuner = hot hatch or modified import; Sport = sports or muscle car; Luxury = premium brand; Classic = built before 1990; Exotic = supercar.
 year is your best guess at the model year. cond is how clean and undamaged the visible bodywork looks, from 0 to 100. hex is the paint color. If you can tell the make but not the model, put the body style in model.
 plate is the licence plate characters exactly as printed, only if they are clearly legible, else "". It is used only to tell one car from another.
-box is that car's bounding box as fractions of the image width and height between 0 and 1: left, top, right, bottom.
+box is that car's bounding box as fractions of the image width and height between 0 and 1: left, top, right, bottom. Make it tight: it must touch the outermost body panel, mirror, tyre and roof on each side.
 outline is 20 to 36 points tracing the car's outer silhouette clockwise and hugging it closely, wheels and mirrors included, each [x,y] as fractions between 0 and 1.
 plateBox is the licence plate's bounding box in the same fractions, or null if no plate is visible.
+spec describes this exact make, model and generation so a 3D model can be built, from what you know of the real car and what the photo shows. len, wid, hgt, wb (wheelbase), wheel (overall tyre diameter) and clear (ground clearance) are in millimetres. hood, wsTop, roofEnd and tail are positions along the length from the front bumper (0) to the rear bumper (1): hood is where the windshield meets the hood, wsTop is where the windshield meets the roof, roofEnd is where the roof ends and the rear window or tailgate begins (for a pickup, the back of the cab), tail is where the rear window or tailgate meets the trunk lid or beltline (close to 1 for an upright tailgate; for a pickup, the front of the bed). belt is the height of the bottom of the side windows, rearRoof is the roof height at roofEnd, and deck is the height of the trunk lid or pickup bed rail, each as a fraction of hgt. doors is 2 or 4. roofHex is the roof color if it differs from the body (contrast roof, vinyl or soft top), else "". wheelHex is the wheel rim color. grille is the upper grille: horizontal slats, mesh, split into two openings, or none (closed nose). lamps is the headlamp shape: slim strip, block, or round. tails is the tail lamp layout: full-width bar, horizontal, vertical, or round. spokes is the number of wheel spokes; steelWheels is true for plain steel wheels. cladding is true if the lower body and wheel arches wear black plastic. trim is the window-surround and grille finish. rails is true for roof rails. exhausts is the number of visible exhaust tips.
 If the photo shows no vehicle, reply {"car":false}.`;
 
 /* ---------- Helpers ---------- */
@@ -484,12 +493,12 @@ let S,B=null,busy=false,toastT=0,sampleFn=null,canImg=null,idBusy=false,pending=
 /* Shared registry: one document per registered car, keyed by a fingerprint of its plate. */
 let dbh=null,userh=null,myId=null,claims=new Map(),names={},board='off';
 const sc={open:false,phase:'aim',label:'',live:null,still:'',w:4,h:3,geo:null,car:-1,note:null,svg:''};
-const ui={sheet:null,confirm:null,mk:'wish',lprice:''};
+const ui={sheet:null,confirm:null,mk:'wish',lprice:'',gview:'3d'};
 let market=[],settling=false;
 function fresh(keep){
   return {v:2,mode:keep?keep.mode:'street',night:1,cash:500,heat:0,min:60,seq:1,up:{scan:0,kit:0,drivers:0,plates:0},jam:1,
     orders:[],lot:[],carried:[],log:keep?keep.log:{},best:keep?keep.best:{cash:0,night:0},
-    garage:keep?keep.garage||[]:[],bays:keep?keep.bays||0:0,
+    garage:keep?keep.garage||[]:[],bays:keep?keep.bays||0:0,hd:keep?keep.hd!==false:true,
     listed:keep?keep.listed||{}:{},held:keep?keep.held||{}:{},done:keep?keep.done||{}:{},
     tab:'lot',phase:'play',summary:null,sound:keep?keep.sound:true,retired:false,
     stats:{taken:0,delivered:0,earned:0}};
@@ -577,7 +586,7 @@ function sellCar(c,o,ch){
 function toGarage(c){
   const hex=hexOk(c.hex)||'#646a78';
   S.garage.push({id:uid(),m:c.m,real:c.real,key:c.key,fam:c.fam,hex,stock:hex,pname:c.pname||'Factory paint',year:c.year,cond:c.cond,value:c.value,
-    hot:!!c.hot,thumb:c.thumb||'',card:c.card||'',raw:c.raw||'',poly:c.poly||null,fp:c.fp||'',reg:c.reg||'',plate:plateClean(c.plate),nick:'',mods:Object.assign({},STOCK_MODS)});
+    hot:!!c.hot,thumb:c.thumb||'',card:c.card||'',raw:c.raw||'',poly:c.poly||null,spec:c.spec||null,cut:c.cut||'',fp:c.fp||'',reg:c.reg||'',plate:plateClean(c.plate),nick:'',mods:Object.assign({},STOCK_MODS)});
 }
 function planHaul(){
   const used=new Set();let room=bays()-S.garage.length;
@@ -680,7 +689,7 @@ function takeCar(i){
     if(S.jam>0){S.jam--;c.jammed=true;msg+=' Jammer burned, tracker dark.'}
     else{c.hot=true;msg+=' It has a live tracker and you have no jammer.'}
   }
-  S.carried.push({m:c.m,real:c.real,key:logKey(c),fam:c.fam||(c.real?'':PAINTS[c.paint][2]),hex:paintHex(c),pname:paintName(c),thumb:c.thumb||'',card:c.card||'',raw:c.raw||'',poly:c.poly||null,fp:c.fp||'',plate:c.plate||'',year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
+  S.carried.push({m:c.m,real:c.real,key:logKey(c),fam:c.fam||(c.real?'':PAINTS[c.paint][2]),hex:paintHex(c),pname:paintName(c),thumb:c.thumb||'',card:c.card||'',raw:c.raw||'',poly:c.poly||null,spec:c.spec||null,cut:c.cut||'',fp:c.fp||'',plate:c.plate||'',year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
   S.stats.taken++;
   toast(msg);
   addHeat(3+(c.hot?20:0));
@@ -757,7 +766,7 @@ const heldAmt=id=>S.held[id]?+S.held[id].a||0:0;
 function packCar(c){
   const n=info(c);
   return {make:n.make,name:n.name,cls:n.cls,shape:n.shape,real:!!c.real,m:c.real?'':c.m||'',hex:c.hex,stock:c.stock||c.hex,pname:c.pname||'',fam:c.fam||'',year:c.year||0,
-    cond:c.cond,value:c.value,hot:!!c.hot,card:[c.view==='raw'?c.raw:'',c.card,c.thumb].map(safeThumb).find(x=>x&&x.length<110000)||'',poly:c.poly||null,fp:c.fp||'',nick:c.nick||'',plate:c.plate||'',mods:c.mods||{}};
+    cond:c.cond,value:c.value,hot:!!c.hot,card:[c.view==='raw'?c.raw:'',c.card,c.thumb].map(safeThumb).find(x=>x&&x.length<110000)||'',poly:c.poly||null,spec:c.spec||null,fp:c.fp||'',nick:c.nick||'',plate:c.plate||'',mods:c.mods||{}};
 }
 function cleanListing(id,d){
   if(!d||typeof d.seller!=='string'||!d.seller||!d.car||typeof d.car!=='object')return null;
@@ -771,12 +780,12 @@ function cleanListing(id,d){
     car:{m:fict,make:fict?M[fict].make:clean(c.make)||'Unknown',name:fict?M[fict].name:clean(c.name,40)||cls,cls:fict?M[fict].cls:cls,
       shape:fict?M[fict].shape:SHAPES.includes(c.shape)?c.shape:CLASS_SHAPE[cls],hex,stock:hexOk(c.stock)||hex,pname:clean(c.pname)||'Paint',
       fam:COLORS.includes(c.fam)?c.fam:'',year:+c.year>=1900&&+c.year<=2027?Math.round(+c.year):null,cond:num(c.cond,30,100),value:num(c.value,50,500000),
-      hot:!!c.hot,card:img&&img.length<120000?img:'',poly:validPoly(c.poly),fp:/^[0-9a-f]{8,40}$/.test(c.fp||'')?c.fp:'',nick:clean(c.nick,18),plate:plateClean(c.plate),mods}};
+      hot:!!c.hot,card:img&&img.length<120000?img:'',poly:validPoly(c.poly),spec:specClean(c.spec),fp:/^[0-9a-f]{8,40}$/.test(c.fp||'')?c.fp:'',nick:clean(c.nick,18),plate:plateClean(c.plate),mods}};
 }
 function carFrom(lc){
   const real=lc.m?undefined:{make:lc.make,name:lc.name,cls:lc.cls,shape:lc.shape};
   return {id:uid(),m:lc.m||undefined,real,key:real?'r:'+(lc.make+' '+lc.name).toLowerCase():undefined,fam:lc.fam,hex:lc.hex,stock:lc.stock,pname:lc.pname,
-    year:lc.year,cond:lc.cond,value:lc.value,hot:lc.hot,thumb:'',card:lc.card,raw:'',poly:lc.poly,fp:lc.fp,reg:'',plate:lc.plate,nick:lc.nick,mods:Object.assign({},lc.mods)};
+    year:lc.year,cond:lc.cond,value:lc.value,hot:lc.hot,thumb:'',card:lc.card,raw:'',poly:lc.poly,spec:lc.spec||null,cut:'',fp:lc.fp,reg:'',plate:lc.plate,nick:lc.nick,mods:Object.assign({},lc.mods)};
 }
 function receive(l){
   const car=carFrom(l.car);S.garage.push(car);
@@ -903,7 +912,9 @@ async function shrink(file){
   cv.width=Math.round(w*k);cv.height=Math.round(h*k);cv.getContext('2d').drawImage(src,0,0,cv.width,cv.height);
   const blob=await new Promise(ok=>cv.toBlob(ok,'image/jpeg',.82));
   if(!blob)throw new Error('encode');
-  return {blob,cv};
+  let hi=cv;
+  if(Math.max(w,h)>1024){const k2=Math.min(1,2048/Math.max(w,h));hi=document.createElement('canvas');hi.width=Math.round(w*k2);hi.height=Math.round(h*k2);hi.getContext('2d').drawImage(src,0,0,hi.width,hi.height)}
+  return {blob,cv,hi};
 }
 function geometry(id){
   const pts=Array.isArray(id.outline)?id.outline.filter(p=>Array.isArray(p)&&p.length===2):[];
@@ -965,16 +976,163 @@ function studioCut(src,poly){
   return out;
 }
 function validPoly(v){
-  const pts=Array.isArray(v)?v.filter(p=>Array.isArray(p)&&p.length===2&&Number.isFinite(+p[0])&&Number.isFinite(+p[1])).slice(0,48).map(p=>[clamp(+p[0],0,1),clamp(+p[1],0,1)]):[];
+  const pts=Array.isArray(v)?v.filter(p=>Array.isArray(p)&&p.length===2&&Number.isFinite(+p[0])&&Number.isFinite(+p[1])).slice(0,96).map(p=>[clamp(+p[0],0,1),clamp(+p[1],0,1)]):[];
   return pts.length>=6?pts:null;
 }
+function coverPlate(cv,plateBox){
+  const pb=Array.isArray(plateBox)&&plateBox.length===4?plateBox.map(Number):null,W=cv.width,H=cv.height;
+  if(!pb||!pb.every(v=>Number.isFinite(v)&&v>=0&&v<=1)||pb[2]<=pb[0]||pb[3]<=pb[1]||pb[2]-pb[0]>=.4||pb[3]-pb[1]>=.3)return;
+  const g=cv.getContext('2d'),mx=(pb[2]-pb[0])*.15*W,my=(pb[3]-pb[1])*.2*H;
+  g.fillStyle='#2b2a33';g.fillRect(pb[0]*W-mx,pb[1]*H-my,(pb[2]-pb[0])*W+2*mx,(pb[3]-pb[1])*H+2*my);
+}
+/* ---------- Precision cutout ----------
+   The quick cutout above is shown at once. Then MobileSAM (a small Segment Anything model, run on this device in a worker)
+   is prompted with the car's box and returns a pixel mask; the card, thumbnail and outline are rebuilt from that mask. */
+let segW=null,segOff=false,segN=0,segWarmed=false;const segJobs=new Map(),segBusy=new Set();
+function segFail(){
+  segOff=true;if(segW){try{segW.terminate()}catch(e){}segW=null}
+  for(const j of segJobs.values()){clearTimeout(j.t);j.ok(null)}segJobs.clear();
+}
+function segWorker(){
+  if(segOff||S.hd===false||!window.Worker||location.protocol==='file:')return null;
+  if(!segW){
+    try{segW=new Worker('seg/worker.js',{type:'module'})}catch(e){segOff=true;return null}
+    segW.onerror=()=>segFail();
+    segW.onmessage=e=>{
+      const m=e.data||{};
+      if(m.type==='warm'){if(m.ok===false)segFail();return}
+      const j=segJobs.get(m.id);if(!j)return;
+      segJobs.delete(m.id);clearTimeout(j.t);
+      if(m.logits)j.ok(m);else{j.ok(null);segFail()}
+    };
+  }
+  return segW;
+}
+function segWarm(){if(segWarmed||!sampleFn)return;const w=segWorker();if(w){segWarmed=true;w.postMessage({type:'warm'})}}
+function segment(cv,box){
+  const w=segWorker();if(!w)return Promise.resolve(null);
+  return new Promise(ok=>{
+    const id=++segN,d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height);
+    segJobs.set(id,{ok,t:setTimeout(()=>{segJobs.delete(id);ok(null)},150000)});
+    w.postMessage({type:'mask',id,rgba:d.data.buffer,w:cv.width,h:cv.height,box},[d.data.buffer]);
+  });
+}
+/* Keep the largest blob of the mask and fill the holes inside it. */
+function solidMask(lg,w,h){
+  const n=w*h,stack=new Int32Array(n);
+  const fill=(seed,on,mark)=>{
+    let sp=0,c=0;stack[sp++]=seed;mark[seed]=1;
+    while(sp){const p=stack[--sp],x=p%w;c++;
+      if(x>0&&!mark[p-1]&&on(p-1)){mark[p-1]=1;stack[sp++]=p-1}
+      if(x<w-1&&!mark[p+1]&&on(p+1)){mark[p+1]=1;stack[sp++]=p+1}
+      if(p>=w&&!mark[p-w]&&on(p-w)){mark[p-w]=1;stack[sp++]=p-w}
+      if(p<n-w&&!mark[p+w]&&on(p+w)){mark[p+w]=1;stack[sp++]=p+w}}
+    return c;
+  };
+  const seen=new Uint8Array(n),fg=p=>lg[p]>0;let seed=-1,big=0;
+  for(let i=0;i<n;i++)if(lg[i]>0&&!seen[i]){const c=fill(i,fg,seen);if(c>big){big=c;seed=i}}
+  if(seed<0)return null;
+  const body=new Uint8Array(n);fill(seed,fg,body);
+  const out=new Uint8Array(n),bg=p=>!body[p];
+  for(let x=0;x<w;x++)for(const p of [x,n-w+x])if(!body[p]&&!out[p])fill(p,bg,out);
+  for(let y=0;y<h;y++)for(const p of [y*w,y*w+w-1])if(!body[p]&&!out[p])fill(p,bg,out);
+  let x0=w,y0=h,x1=0,y1=0,area=0;
+  for(let i=0;i<n;i++){const v=out[i]?0:1;body[i]=v;if(v){const x=i%w,y=(i/w)|0;area++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}
+  return {m:body,x0,y0,x1,y1,area};
+}
+/* Walk the edge of the mask clockwise (Moore tracing), then thin it to at most max points (Douglas-Peucker). */
+function traceMask(m,w,h,max){
+  let s=-1;for(let i=0;i<m.length;i++)if(m[i]){s=i;break}
+  if(s<0)return [];
+  const dx=[1,1,0,-1,-1,-1,0,1],dy=[0,1,1,1,0,-1,-1,-1],at=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&m[y*w+x];
+  const pts=[],sx=s%w,sy=(s/w)|0;let x=sx,y=sy,dir=0,first=-1;
+  for(let guard=0;guard<(w+h)*40;guard++){
+    let d=(dir+5)%8,k=0;
+    for(;k<8;k++,d=(d+1)%8)if(at(x+dx[d],y+dy[d]))break;
+    if(k===8)break;
+    if(x===sx&&y===sy){if(first<0)first=d;else if(d===first)break}
+    pts.push([x,y]);x+=dx[d];y+=dy[d];dir=d;
+  }
+  if(pts.length<8)return [];
+  const dp=eps=>{
+    const keep=new Uint8Array(pts.length),st=[[0,pts.length-1]];keep[0]=keep[pts.length-1]=1;
+    while(st.length){const [a,b]=st.pop();if(b-a<2)continue;
+      const ax=pts[a][0],ay=pts[a][1],bx=pts[b][0]-ax,by=pts[b][1]-ay,len=Math.hypot(bx,by)||1;let far=0,idx=-1;
+      for(let i=a+1;i<b;i++){const d=Math.abs((pts[i][0]-ax)*by-(pts[i][1]-ay)*bx)/len;if(d>far){far=d;idx=i}}
+      if(far>eps){keep[idx]=1;st.push([a,idx],[idx,b])}}
+    return pts.filter((q,i)=>keep[i]);
+  };
+  let eps=1.2,out=dp(eps);
+  while(out.length>max&&eps<60){eps*=1.4;out=dp(eps)}
+  return out;
+}
+/* Build the studio card from the mask. win is the 1024x682 window the model saw; pb is the car's box inside it. */
+function finishCut(win,lg,pb){
+  const w=win.width,h=win.height,n=w*h,sol=solidMask(lg,w,h);
+  if(!sol)return null;
+  const bw=sol.x1-sol.x0+1,bh=sol.y1-sol.y0+1,pw=pb[2]-pb[0],ph=pb[3]-pb[1],frac=sol.area/Math.max(1,pw*ph);
+  if(frac<.3||frac>1.15||sol.x0<pb[0]-pw*.12||sol.x1>pb[2]+pw*.12||sol.y0<pb[1]-ph*.15||sol.y1>pb[3]+ph*.15||bw<pw*.6||bh<ph*.5)return null;
+  /* Soft edge from the model's own confidence, kept to a thin band around the solid mask. */
+  let near=new Float32Array(n);for(let i=0;i<n;i++)near[i]=sol.m[i];
+  near=boxBlur(near,w,h,2);
+  let a=new Float32Array(n);
+  for(let i=0;i<n;i++){
+    if(near[i]<=0)continue;
+    const t=clamp((lg[i]+1)/2.4,0,1),v=t*t*(3-2*t);
+    a[i]=sol.m[i]&&lg[i]<=0?1:v;
+  }
+  a=boxBlur(a,w,h,1);
+  const cx0=Math.max(0,Math.round(sol.x0-bw*.07)),cx1=Math.min(w,Math.round(sol.x1+1+bw*.07)),cy0=Math.max(0,Math.round(sol.y0-bh*.12)),cy1=Math.min(h,Math.round(sol.y1+1+bh*.17));
+  const cw=cx1-cx0,ch=cy1-cy0,o=document.createElement('canvas');o.width=cw;o.height=ch;const g=o.getContext('2d');
+  const hz=clamp((sol.y1-cy0-bh*.13)/ch,.35,.92),bgd=g.createLinearGradient(0,0,0,ch);
+  bgd.addColorStop(0,'#f6f4ef');bgd.addColorStop(hz,'#ecebe6');bgd.addColorStop(Math.min(1,hz+.01),'#dcdad3');bgd.addColorStop(1,'#e9e7e1');
+  g.fillStyle=bgd;g.fillRect(0,0,cw,ch);
+  const gx=(sol.x0+sol.x1)/2-cx0,gy=sol.y1-cy0,shd=g.createRadialGradient(gx,gy,1,gx,gy,bw*.56);
+  shd.addColorStop(0,'rgba(20,18,27,.4)');shd.addColorStop(1,'rgba(20,18,27,0)');
+  g.save();g.translate(0,gy);g.scale(1,.12);g.translate(0,-gy);g.fillStyle=shd;g.fillRect(0,gy-ch*6,cw,ch*12);g.restore();
+  const src=win.getContext('2d').getImageData(cx0,cy0,cw,ch).data,base=g.getImageData(0,0,cw,ch),bp=base.data;
+  for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){const t=a[(y+cy0)*w+x+cx0];if(t<=0)continue;const j=(y*cw+x)*4;
+    bp[j]=src[j]*t+bp[j]*(1-t);bp[j+1]=src[j+1]*t+bp[j+1]*(1-t);bp[j+2]=src[j+2]*t+bp[j+2]*(1-t)}
+  g.putImageData(base,0,0);
+  const scaled=(from,sx,sy,sw,sh,width)=>{const k=Math.min(1,width/sw),c=document.createElement('canvas');c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));
+    const q=c.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(from,sx,sy,sw,sh,0,0,c.width,c.height);return c};
+  const r3=v=>Math.round(clamp(v,0,1)*1000)/1000,ring=traceMask(sol.m,w,h,72);
+  return {card:scaled(o,0,0,cw,ch,640).toDataURL('image/jpeg',.82),raw:scaled(win,cx0,cy0,cw,ch,640).toDataURL('image/jpeg',.72),
+    thumb:scaled(o,0,0,cw,ch,200).toDataURL('image/jpeg',.62),
+    poly:ring.length>=6?ring.map(q=>[r3((q[0]-cx0)/cw),r3((q[1]-cy0)/ch)]):null,ring,box:[sol.x0,sol.y0,sol.x1,sol.y1]};
+}
+async function refineCut(car,shot,geo){
+  const key=car&&car.card,oldThumb=car&&car.thumb;
+  if(!key||geo.guess||!shot.hi)return;
+  const src=shot.hi,W=src.width,H=src.height,b=geo.box,CW=1024,CH=682;
+  let bw=(b[2]-b[0])*W*1.28,bh=(b[3]-b[1])*H*1.28;if(bw/bh<CW/CH)bw=bh*CW/CH;else bh=bw*CH/CW;
+  const sx=(b[0]+b[2])/2*W-bw/2,sy=(b[1]+b[3])/2*H-bh/2,k=CW/bw;
+  const win=document.createElement('canvas');win.width=CW;win.height=CH;const g=win.getContext('2d');
+  g.fillStyle='#777';g.fillRect(0,0,CW,CH);g.imageSmoothingQuality='high';
+  const ix0=Math.max(0,sx),iy0=Math.max(0,sy),ix1=Math.min(W,sx+bw),iy1=Math.min(H,sy+bh);
+  g.drawImage(src,ix0,iy0,ix1-ix0,iy1-iy0,(ix0-sx)*k,(iy0-sy)*k,(ix1-ix0)*k,(iy1-iy0)*k);
+  const pb=[(b[0]*W-sx)*k,(b[1]*H-sy)*k,(b[2]*W-sx)*k,(b[3]*H-sy)*k];
+  segBusy.add(key);
+  const res=await segment(win,pb);
+  segBusy.delete(key);
+  let done=null;
+  if(res){try{done=finishCut(win,new Float32Array(res.logits),pb)}catch(e){done=null}}
+  if(done){
+    const fix=c=>{if(c&&c.card===key){c.card=done.card;c.raw=done.raw;c.thumb=done.thumb;c.poly=done.poly;c.cut='hd'}};
+    S.lot.forEach(fix);S.carried.forEach(fix);S.garage.forEach(fix);for(const id in S.listed)fix(S.listed[id].car);
+    for(const kx in S.log)if(oldThumb&&S.log[kx].thumb===oldThumb)S.log[kx].thumb=done.thumb;
+    if(sc.geo===geo&&done.ring.length>=6){
+      const fx=q=>clamp((sx+q[0]/k)/W,0,1),fy=q=>clamp((sy+q[1]/k)/H,0,1);
+      const bx=done.box;sc.geo={box:[fx([bx[0],0]),fy([0,bx[1]]),fx([bx[2],0]),fy([0,bx[3]])],poly:done.ring.map(q=>[fx(q),fy(q)]),guess:false};
+    }
+    save();
+  }
+  render();if(sc.open)renderScanner();
+}
+const cutNote=c=>c.cut==='hd'?'<p class="cutnote hd">Precision cutout</p>':segBusy.has(c.card)?'<p class="cutnote">Sharpening the cutout…</p>':'';
 function cropCard(shot,geo,plateBox){
   const W=shot.cv.width,H=shot.cv.height,b=geo.box,px=(b[2]-b[0])*.06,py=(b[3]-b[1])*.08;
-  const pb=Array.isArray(plateBox)&&plateBox.length===4?plateBox.map(Number):null;
-  if(pb&&pb.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&pb[2]>pb[0]&&pb[3]>pb[1]&&pb[2]-pb[0]<.4&&pb[3]-pb[1]<.3){
-    const g=shot.cv.getContext('2d'),mx=(pb[2]-pb[0])*.15*W,my=(pb[3]-pb[1])*.2*H;
-    g.fillStyle='#2b2a33';g.fillRect(pb[0]*W-mx,pb[1]*H-my,(pb[2]-pb[0])*W+2*mx,(pb[3]-pb[1])*H+2*my);
-  }
+  coverPlate(shot.cv,plateBox);if(shot.hi&&shot.hi!==shot.cv)coverPlate(shot.hi,plateBox);
   const x0=clamp(b[0]-px,0,1),y0=clamp(b[1]-py,0,1),x1=clamp(b[2]+px,0,1),y1=clamp(b[3]+py,0,1);
   const sw=Math.max(8,(x1-x0)*W),sh=Math.max(8,(y1-y0)*H);
   const k=Math.min(1,480/sw),cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(sw*k));cv.height=Math.max(1,Math.round(sh*k));
@@ -993,6 +1151,7 @@ async function openScanner(){
   if(S.mode!=='street'||S.phase!=='play'||S.summary)return;
   sc.open=true;sc.car=-1;sc.note=null;sc.geo=null;
   scSet('aim',S.lot.indexOf(null)<0?'Every stall is taken. Call it a night.':aimLabel());
+  segWarm();
   if(sc.live||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return;
   try{
     const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
@@ -1068,7 +1227,9 @@ async function onPhoto(file){
   if(id&&id.car){
     const n=normalize(id),geo=geometry(id),media=cropCard(shot,geo,id.plateBox);
     n.fp=await fingerprint(id.plate);
-    sc.geo=geo;present(n,media);return;
+    sc.geo=geo;present(n,media);
+    if(sc.car>=0&&S.lot[sc.car])refineCut(S.lot[sc.car],shot,geo);
+    return;
   }
   pending={media:cropCard(shot,geometry({}))};closeScanner();ui.sheet={type:'manual'};
   if(why==='rate_limited')toast('Claude is busy right now. Tag this one yourself.');
@@ -1088,7 +1249,7 @@ function normalize(id){
   const shape=cls==='Classic'?'classic':SHAPES.includes(id.shape)?id.shape:CLASS_SHAPE[cls];
   const fam=COLORS.includes(id.color)?id.color:'gray';
   const yr=Math.round(+id.year),cond=+id.cond,model=clean(id.model,26),trim=clean(id.trim,12);
-  return {make:clean(id.make)||'Unknown',name:(model&&trim&&!model.toLowerCase().includes(trim.toLowerCase())?model+' '+trim:model)||cls,cls,shape,fam,
+  return {spec:specClean(id.spec),make:clean(id.make)||'Unknown',name:(model&&trim&&!model.toLowerCase().includes(trim.toLowerCase())?model+' '+trim:model)||cls,cls,shape,fam,
     hex:/^#[0-9a-f]{6}$/i.test(id.hex||'')?id.hex:COLOR_HEX[fam],
     year:yr>=1900&&yr<=2027?yr:null,cond:Number.isFinite(cond)&&cond>0?clamp(Math.round(cond),30,100):RI(40,95)};
 }
@@ -1101,7 +1262,7 @@ function parkReal(n,media){
   const car={id:uid(),real:{make:n.make,name:n.name,cls:n.cls,shape:n.shape},key,fam:n.fam,hex:n.hex,
     pname:n.fam[0].toUpperCase()+n.fam.slice(1),year:n.year,cond:bait?Math.max(n.cond,94):n.cond,
     sec:RI(c.sec[0],c.sec[1]),tracker:bait?false:Math.random()<c.trk,bait,
-    thumb:safeThumb(media&&media.thumb),card:safeThumb(media&&media.card),raw:safeThumb(media&&media.raw),poly:media&&media.poly||null,fp:n.fp||'',
+    thumb:safeThumb(media&&media.thumb),card:safeThumb(media&&media.card),raw:safeThumb(media&&media.raw),poly:media&&media.poly||null,spec:n.spec||null,cut:'',fp:n.fp||'',
     scanned:true,lvl:S.up.scan,sig:false,state:'parked'};
   car.value=r10(CLASS_BASE[n.cls]*(.45+.55*car.cond/100)*R(.85,1.15));
   car.sig=car.lvl>=1?car.tracker:(Math.random()<.8?car.tracker:!car.tracker);
@@ -1113,6 +1274,7 @@ function parkReal(n,media){
   afterAction();
   return i;
 }
+const specClean=v=>window.Car3D?Car3D.clean(v):null;
 const lum=h=>(parseInt(h.slice(1,3),16)*.2126+parseInt(h.slice(3,5),16)*.7152+parseInt(h.slice(5,7),16)*.0722)/255;
 function photoHTML(c){
   const src=safeThumb(c.view==='raw'&&c.raw?c.raw:c.card||c.thumb);if(!src)return '';
@@ -1180,7 +1342,8 @@ const ACT={
   },
   gopen(d){ui.sheet={type:'gar',id:+d.id};ui.confirm=null;ui.lprice=''},
   mk(d){ui.mk=d.v},
-  photo(d){const c=gcar();if(c)c.view=d.v==='raw'?'raw':''},
+  gview(d){const c=gcar();if(!c)return;if(d.v==='raw'||d.v==='studio'){ui.gview='photo';c.view=d.v==='raw'?'raw':''}else ui.gview=d.v==='sheet'?'sheet':'3d'},
+  hd(){S.hd=S.hd===false;if(S.hd){segOff=false;segWarmed=false}},
   glist(d){
     const c=gcar();if(!c)return;
     const price=clamp(Math.round((parseInt(String(ui.lprice).replace(/[^0-9]/g,''),10)||r10(worth(c)*1.2))/10)*10,10,9999990);
@@ -1372,7 +1535,7 @@ function renderShop(){
   <p class="meta">First delivery of each model pays a 10% logbook bonus.</p>
   <p class="meta">The shop buys clean cars from your garage at 65% of fence value: 70% condition or better, no live tracker. Salvage takes anything at 40%.</p>
   <p class="meta">Your garage and logbook carry over between runs. A kept car with a live tracker adds 6 heat a night until you strip it.</p></article>`;
-  h+=`<div class="row"><button class="btn quiet" data-act="sound" aria-pressed="${S.sound}">Sound: ${S.sound?'on':'off'}</button><button class="btn quiet" data-act="restart">Start a new run</button></div>
+  h+=`<div class="row"><button class="btn quiet" data-act="sound" aria-pressed="${S.sound}">Sound: ${S.sound?'on':'off'}</button><button class="btn quiet" data-act="hd" aria-pressed="${S.hd!==false}">Precision cutouts: ${S.hd!==false?'on':'off'}<small>about 60 MB, loaded once</small></button><button class="btn quiet" data-act="restart">Start a new run</button></div>
   <p class="sub">Best run: ${money(Math.max(S.best.cash,S.cash))}, night ${Math.max(S.best.night,S.night)}. The logbook carries over between runs.</p>`;
   $('#shop').innerHTML=h;
 }
@@ -1412,7 +1575,7 @@ function readHTML(i,inSc){
   if(c.state==='locked')notes+=`<p class="note bad">Alarm tripped. This one is locked down until tomorrow.</p>`;
   const noRoom=S.carried.length>=slots();
   if(c.real)notes+=`<p class="sub">${c.fp?(dbh?'Plate read. Store this car in your garage and it is registered to you: nobody else can take it.':'Plate read. Stored cars are tracked on this device only in this copy.'):'No plate read, so this car cannot be registered. Reshoot with the plate in frame to claim it.'} Lock tier, tracker and value are game stats, not read from the real car.</p>`;
-  return `${hero?`<img class="hero" src="${hero}" alt="Studio shot of this car"${inSc?' style="max-height:110px;object-fit:contain;background:#ecebe6"':''}>`:''}<h2><small>STALL ${stallName(i)} · ${m.cls.toUpperCase()} · ${c.real?(c.fp?'PLATE READ':'NO PLATE'):c.plate}</small>${m.make} ${m.name}${yy(c)}</h2>
+  return `${hero?`<img class="hero" src="${hero}" alt="Studio shot of this car"${inSc?' style="max-height:110px;object-fit:contain;background:#ecebe6"':''}>${cutNote(c)}`:''}<h2><small>STALL ${stallName(i)} · ${m.cls.toUpperCase()} · ${c.real?(c.fp?'PLATE READ':'NO PLATE'):c.plate}</small>${m.make} ${m.name}${yy(c)}</h2>
   <dl class="read">
     <dt>Security</dt><dd><span class="pips">${'●'.repeat(c.sec)}<i>${'●'.repeat(5-c.sec)}</i></span> ${SEC[c.sec]}</dd>
     <dt>Tracker</dt><dd>${trk}</dd>
@@ -1465,11 +1628,14 @@ function haulHTML(){
 }
 function garHTML(c){
   const n=info(c),i=S.garage.indexOf(c),o=bestOrder(c),ph=photoHTML(c),mv=modValue(c);
+  const gv=ui.gview==='photo'&&ph?'photo':ui.gview==='sheet'||!window.Car3D?'sheet':'3d';
+  const chip=(v,label,on,off)=>off?'':`<button class="chip${on?' on':''}" data-act="gview" data-v="${v}" aria-pressed="${on}">${label}</button>`;
   const regd=!c.real?'':c.fp&&c.reg==='ok'?'<span class="good">Registered to you. Nobody else can take it.</span>':c.fp?'On this device only. The shared registry was not reachable.':'<span class="amber">Not registered. No plate was read, so another player could still claim it.</span>';
   const v100=c.value/(.45+.55*c.cond/100),fix=Math.max(50,r10((v100-c.value)*.6)),price=o?payout(c,o):scrap(c);
   const sw=(act,cur)=>`<div class="sw">`+SWATCH.map((w,k)=>`<button class="swb${cur===w[1]?' on':''}" data-act="${act}" data-v="${k}" style="background:${w[1]}" aria-label="${w[0]}" title="${w[0]}" aria-pressed="${cur===w[1]}"></button>`).join('')+`</div>`;
   let h=`<div class="stage"><div class="headrow"><h2><small>BAY ${i+1} · ${n.cls.toUpperCase()}<span id="gplate">${c.plate?' · '+plateClean(c.plate):''}</span></small><span id="gname">${clean(c.nick)||full(c)+yy(c)}</span></h2></div>
-  <div class="preview${ph?' duo':''}">${ph}<span class="pv-sheet">${carSVG(n.shape,hexOk(c.hex)||'#646a78',c.mods)}</span></div></div>
+  ${gv==='3d'?`<div class="v3d" id="v3d">Loading the 3D model…</div>`:gv==='photo'?`<div class="preview">${ph}</div>`:`<div class="preview"><span class="pv-sheet">${carSVG(n.shape,hexOk(c.hex)||'#646a78',c.mods)}</span></div>`}
+  <div class="opts">${chip('3d','3D model',gv==='3d',!window.Car3D)}${ph?chip('studio','Studio shot',gv==='photo'&&c.view!=='raw'):''}${safeThumb(c.raw)?chip('raw','Original photo',gv==='photo'&&c.view==='raw'):''}${chip('sheet','Build sheet',gv==='sheet')}</div></div>
   <dl class="read">
     <dt>Car</dt><dd>${full(c)}${yy(c)}</dd>
     <dt>Condition</dt><dd><b>${c.cond}%</b> ${band(c.cond)}<span class="cbar"><i style="width:${c.cond}%"></i></span></dd>
@@ -1477,8 +1643,9 @@ function garHTML(c){
     <dt>Status</dt><dd>${c.hot?'<span class="bad">Live tracker, +6 heat a night</span>':'<span class="good">Clean</span>'}</dd>
     ${regd?`<dt>Registry</dt><dd>${regd}</dd>`:''}
   </dl>`;
-  if(ph)h+=`<p class="sub">Left: the studio shot cut from your photo, with the respray and underglow previewed on it. Right: the build sheet for livery, spoiler, glass, kit and roof.</p>`;
-  if(safeThumb(c.raw))h+=`<div class="opts"><button class="chip${c.view==='raw'?'':' on'}" data-act="photo" data-v="studio" aria-pressed="${c.view!=='raw'}">Studio shot</button><button class="chip${c.view==='raw'?' on':''}" data-act="photo" data-v="raw" aria-pressed="${c.view==='raw'}">Original photo</button></div>`;
+  h+=gv==='3d'?`<p class="sub">Drag to turn it, pinch to zoom. The 3D model is generated from ${c.spec?'this model\'s recalled dimensions, roofline, lamps, grille and wheels':'its body style'}, then painted and fitted with your parts. It is a generated model, not a 3D scan of your photo.</p>`
+    :gv==='photo'?`<p class="sub">${c.view==='raw'?'Your original photo, cropped to the car.':'The studio shot cut from your photo, with the respray and underglow previewed on it.'}</p>${cutNote(c)}`
+    :`<p class="sub">Build sheet: a top-down plan of the paint and parts.</p>`;
   if(o)h+=`<p class="note"><b>${o.buyer} wants this.</b> Pays ${money(price)} as it stands.</p>`;
   h+=`<div class="row"><input class="field" id="nick" maxlength="18" placeholder="Nickname" aria-label="Nickname" autocomplete="off" value="${clean(c.nick)}"><input class="field" id="plt" maxlength="8" placeholder="Plate text" aria-label="Plate text" autocomplete="off" value="${plateClean(c.plate)}"></div>`;
   h+=`<h3 class="lh">Paint: ${clean(c.pname)} · ${money(PAINT_COST)} a respray</h3>`+sw('paint',c.hex);
@@ -1525,6 +1692,15 @@ function renderSheet(){
   if(h&&(!same||key==='bypass')){const f=el.querySelector('[data-focus]:not(:disabled)');if(f)f.focus({preventScroll:true})}
   else if(h&&sig){const f=el.querySelector(sig);if(f)f.focus({preventScroll:true})}
   lastSheet=key;
+  mount3d();
+}
+function mount3d(){
+  if(!window.Car3D)return;
+  const host=$('#v3d'),c=host&&gcar();
+  if(!c){Car3D.hide();return}
+  const n=info(c),m=c.mods||STOCK_MODS;
+  Car3D.show(host,Car3D.spec(n.shape,n.cls,c.spec,c.key||c.m||n.name),{shape:n.shape,hex:hexOk(c.hex)||'#646a78',finish:m.finish,livery:m.livery,accent:hexOk(m.accent)||'#efe9da',
+    spoiler:m.spoiler,tint:m.tint,kit:m.kit,roof:m.roof,glow:hexOk(m.glow)||'',year:+c.year||0,cls:n.cls,plate:plateClean(c.plate)},gname(c));
 }
 
 /* ---------- Boot ---------- */

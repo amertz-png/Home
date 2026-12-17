@@ -1,0 +1,3 @@
+# Large binaries, fetched by fetch-models.sh. Not kept in git.
+*.onnx
+*.wasm
