@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gander night shift</title>
-<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. You work a parking lot at night: scan fictional parked cars to read their security level, tracker, condition and fence value, pop the locks in a timing mini-game, and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. A car-scanner heist management game with upgrades and a logbook to complete.">
+<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. You photograph real parked cars with the phone camera, the page identifies each one and rolls its game stats (security level, tracker, condition and fence value), then you pop the locks in a timing mini-game and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. A camera car-spotting and heist management game with upgrades, a practice lot of invented cars and a logbook to complete.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Big+Shoulders+Display:wght@700;900&display=swap" rel="stylesheet">
 <style>
@@ -72,7 +72,7 @@ h1,h2,h3,p{margin:0}
 
 /* Lot */
 .hint{margin:10px 16px 0;padding:8px 12px;border-left:3px solid var(--sodium);background:var(--asphalt-3);font-size:14px}
-.lot{flex:1;min-height:340px;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr);row-gap:16px;padding:12px 16px}
+.lot{flex:1;min-height:290px;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr);row-gap:16px;padding:12px 16px}
 .stall{position:relative;border:0;border-left:2px solid rgba(239,233,218,.26);background:none;padding:16px 2px 18px;display:flex;flex-direction:column;align-items:center;min-width:0;min-height:0}
 .stall:nth-child(4n){border-right:2px solid rgba(239,233,218,.26)}
 button.stall:hover{background:rgba(255,176,46,.06)}
@@ -93,6 +93,23 @@ button.stall:hover{background:rgba(255,176,46,.06)}
 .stall.scanning::after{content:"";position:absolute;left:8%;right:8%;top:12%;height:2px;background:var(--sodium);box-shadow:0 0 14px 3px rgba(255,176,46,.7);animation:sweep .7s ease-in-out forwards}
 @keyframes sweep{to{top:86%}}
 
+.modebar{display:grid;grid-template-columns:1fr 1fr;margin:10px 16px 0;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.modebar button{border:0;background:none;padding:7px 4px;font-size:13px;font-weight:600;letter-spacing:.04em;color:var(--dim)}
+.modebar button.on{background:var(--asphalt-3);color:var(--sodium)}
+.scanbar{position:relative;display:flex;padding:0 16px 10px}
+.scanbar[hidden]{display:none}
+.scanbtn{flex:1;cursor:pointer;font-family:var(--font-display);font-weight:900;font-size:24px;line-height:1.05;text-transform:uppercase;padding:9px 14px}
+.scanbtn small{font-family:var(--font-body);text-transform:none;font-size:12.5px}
+.vh-input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.scanbar:focus-within .scanbtn{outline:2px solid var(--chalk);outline-offset:2px}
+.scanbar.busy .scanbtn{opacity:.6;cursor:progress}
+.shot{width:104px;height:78px;object-fit:cover;border-radius:6px;border:1px solid var(--line);flex:none}
+.headrow{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.field{flex:1;min-width:0;background:var(--asphalt);border:1px solid var(--line);border-radius:6px;padding:10px;color:var(--chalk);font:inherit}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.chips .btn{padding:9px 4px;font-size:14px}
+.lh{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.cell img{width:100%;height:54px;object-fit:cover;border-radius:4px}
 .tray{display:flex;gap:10px;align-items:center;padding:10px 16px;border-top:1px solid var(--line);background:var(--asphalt)}
 .slots{flex:1;display:flex;gap:6px;flex-wrap:wrap;min-width:0}
 .slot{font-size:12px;padding:4px 8px;border:1px dashed var(--line);border-radius:4px;color:var(--dim)}
@@ -186,7 +203,7 @@ button.stall:hover{background:rgba(255,176,46,.06)}
   <h1>Gander</h1>
   <p class="tag">Take a look before you take the car.</p>
   <ol>
-    <li><b>Scan.</b> Every parked car hides a lock tier, maybe a tracker, a condition and a fence value.</li>
+    <li><b>Scan.</b> Photograph a real parked car. Gander identifies it and rolls its game stats: lock tier, tracker, condition, fence value.</li>
     <li><b>Pop.</b> Stop the needle in the green to beat each lock. Miss three times and the alarm goes.</li>
     <li><b>Deliver.</b> Buyers pay well over fence for what is on their list. Everything else goes to salvage.</li>
     <li><b>Stay cool.</b> Heat at 100 ends the run.</li>
@@ -197,8 +214,13 @@ button.stall:hover{background:rgba(255,176,46,.06)}
   <header class="hud" id="hud"></header>
 
   <section class="view" id="view-lot">
+    <div class="modebar" id="modebar" role="group" aria-label="Where you are working"></div>
     <div id="hint"></div>
     <div class="lot" id="lot"></div>
+    <div class="scanbar" id="scanbar">
+      <label class="btn go scanbtn" for="cam">Scan a real car<small id="scansub"></small></label>
+      <input type="file" accept="image/*" capture="environment" id="cam" class="vh-input">
+    </div>
     <div class="tray" id="tray"></div>
   </section>
   <section class="view" id="view-orders"><div class="pad" id="orders"></div></section>
@@ -264,6 +286,18 @@ const SHOP=[
   {k:'plates',name:'Burner plates',lv:[{n:'Plate printer',c:1500,d:'Heat cools by 22 a night, up from 14.'}]}
 ];
 const JAM_COST=350,JAM_MAX=5,GOAL=100000,KEY='gander.save.v1';
+/* Street mode: real cars come in from a photo. Only what the car is comes from the photo; lock tier, tracker and value are rolled from the game class. */
+const CLASS_BASE={Economy:420,Sedan:950,Van:1150,Utility:1700,Tuner:2500,Sport:4900,Luxury:7400,Classic:6500,Exotic:17000};
+const CLASS_SHAPE={Economy:'hatch',Sedan:'sedan',Van:'van',Utility:'truck',Tuner:'hatch',Sport:'coupe',Luxury:'sedan',Classic:'classic',Exotic:'coupe'};
+const SHAPES=['hatch','sedan','coupe','suv','truck','van','classic'];
+const COLOR_HEX={white:'#e6dfcd',black:'#34323e',gray:'#646a78',silver:'#a9adb6',red:'#c43a30',blue:'#2f62a3',green:'#4f8a5b',yellow:'#d8b13a',orange:'#c9682c',brown:'#7a5236'};
+const COLORS=Object.keys(COLOR_HEX);
+const ID_PROMPT=`You identify cars for a car-spotting game. Look at the photo and pick the single most prominent car, truck, van or SUV. Do not describe people, licence plates or the location.
+Reply with JSON only, in exactly this shape:
+{"car":true,"make":"","model":"","shape":"hatch|sedan|coupe|suv|truck|van","cls":"Economy|Sedan|Van|Utility|Tuner|Sport|Luxury|Classic|Exotic","color":"white|black|gray|silver|red|blue|green|yellow|orange|brown","hex":"#rrggbb","year":2015,"cond":80}
+cls is the game class: Economy = small budget car; Sedan = ordinary family car or crossover; Van = van or minivan; Utility = pickup or large off-road SUV; Tuner = hot hatch or modified import; Sport = sports or muscle car; Luxury = premium brand; Classic = built before 1990; Exotic = supercar.
+year is your best guess at the model year. cond is how clean and undamaged the visible bodywork looks, from 0 to 100. hex is the paint color. If you can tell the make but not the model, put the body style in model.
+If the photo shows no vehicle, reply {"car":false}.`;
 
 /* ---------- Helpers ---------- */
 const $=s=>document.querySelector(s);
@@ -274,7 +308,14 @@ const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const money=n=>'$'+Math.round(n).toLocaleString('en-US');
 const r10=n=>Math.round(n/10)*10;
 const stallName=i=>'ABC'[Math.floor(i/4)]+(i%4+1);
-const full=c=>M[c.m].make+' '+M[c.m].name;
+const info=c=>c.real||M[c.m];
+const full=c=>info(c).make+' '+info(c).name;
+const logKey=c=>c.key||c.m;
+const paintHex=c=>c.hex||PAINTS[c.paint][1];
+const paintName=c=>c.pname||PAINTS[c.paint][0];
+const clean=t=>String(t==null?'':t).replace(/[^\p{L}\p{N} .\-\/]/gu,'').replace(/\s+/g,' ').trim().slice(0,24);
+const safeThumb=t=>typeof t==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(t)?t:'';
+const yy=c=>c.year?" '"+String(c.year).slice(2):'';
 const band=n=>n>=85?'Mint':n>=70?'Clean':n>=50?'Fair':'Rough';
 
 function carSVG(shape,color){
@@ -295,10 +336,10 @@ function carSVG(shape,color){
 }
 
 /* ---------- State ---------- */
-let S,B=null,busy=false,toastT=0;
+let S,B=null,busy=false,toastT=0,sampleFn=null,canImg=null,idBusy=false,scanStatus='',pending=null;
 const ui={sheet:null};
 function fresh(keep){
-  return {v:1,night:1,cash:500,heat:0,min:60,seq:1,up:{scan:0,kit:0,drivers:0,plates:0},jam:1,
+  return {v:2,mode:keep?keep.mode:'street',night:1,cash:500,heat:0,min:60,seq:1,up:{scan:0,kit:0,drivers:0,plates:0},jam:1,
     orders:[],lot:[],carried:[],log:keep?keep.log:{},best:keep?keep.best:{cash:0,night:0},
     tab:'lot',phase:'play',summary:null,sound:keep?keep.sound:true,retired:false,
     stats:{taken:0,delivered:0,earned:0}};
@@ -327,6 +368,7 @@ function genCar(night,force){
 }
 function genLot(){
   const lot=Array(12).fill(null),n=RI(9,11);
+  if(S.mode==='street')return lot;
   const idx=[...Array(12).keys()].sort(()=>Math.random()-.5).slice(0,n);
   idx.forEach(i=>lot[i]=genCar(S.night));
   if(S.orders.length&&Math.random()<.7){
@@ -339,13 +381,27 @@ function genLot(){
 function newOrder(){
   const used=new Set(S.orders.map(o=>o.buyer));
   const buyer=pick(BUYERS.filter(b=>!used.has(b[0])))[0];
-  const kind=Math.random()<.45?'model':'cls';
-  const m=weightedModel(S.night+3);
-  let mult=kind==='model'?R(1.8,2.4):R(1.35,1.7);
-  const minCond=pick([0,0,50,60,75,85]);mult+=minCond/400;
-  return {id:uid(),buyer,kind,target:kind==='model'?m.id:m.cls,minCond,mult:Math.round(mult*100)/100,nights:RI(2,4)};
+  const minCond=pick([0,0,50,60,75,85]);
+  let kind,target,mult;
+  if(S.mode==='street'){
+    const makes=[...new Set(Object.keys(S.log).filter(k=>k.startsWith('r:')&&S.log[k].make).map(k=>S.log[k].make))];
+    const r=Math.random();
+    if(r<.2&&makes.length){kind='make';target=pick(makes);mult=R(1.6,2)}
+    else if(r<.45){kind='color';target=pick(COLORS);mult=['white','black','gray','silver'].includes(target)?R(1.3,1.5):R(1.6,2.1)}
+    else{kind='cls';target=weightedModel(S.night+2).cls;mult=R(1.35,1.7)}
+  }else{
+    const m=weightedModel(S.night+3);
+    kind=Math.random()<.45?'model':'cls';target=kind==='model'?m.id:m.cls;
+    mult=kind==='model'?R(1.8,2.4):R(1.35,1.7);
+  }
+  mult+=minCond/400;
+  return {id:uid(),buyer,kind,target,minCond,mult:Math.round(mult*100)/100,nights:RI(2,4)};
 }
-const matches=(c,o)=>(o.kind==='model'?c.m===o.target:M[c.m].cls===o.target)&&c.cond>=o.minCond;
+function matches(c,o){
+  const hit=o.kind==='model'?c.m===o.target:o.kind==='cls'?info(c).cls===o.target:o.kind==='color'?c.fam===o.target
+    :o.kind==='make'?!!c.real&&c.real.make.toLowerCase()===String(o.target).toLowerCase():false;
+  return hit&&c.cond>=o.minCond;
+}
 const payout=(c,o)=>r10(c.value*o.mult*(c.hot?.7:1));
 const scrap=c=>r10(c.value*.4*(c.hot?.7:1));
 function bestOrder(c,skip){
@@ -353,7 +409,7 @@ function bestOrder(c,skip){
   for(const o of S.orders){if(skip&&skip.has(o.id))continue;if(matches(c,o)&&(!b||o.mult>b.mult))b=o}
   return b;
 }
-const wantText=o=>o.kind==='model'?M[o.target].make+' '+M[o.target].name:'any '+o.target;
+const wantText=o=>o.kind==='model'?M[o.target].make+' '+M[o.target].name:o.kind==='color'?'any '+o.target+' car':'any '+clean(o.target);
 
 /* ---------- Game actions ---------- */
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),3000)}
@@ -385,7 +441,7 @@ function scan(i){
   busy=true;S.min-=scanCost();
   c.scanned=true;c.lvl=S.up.scan;
   c.sig=c.lvl>=1?c.tracker:(Math.random()<.8?c.tracker:!c.tracker);
-  const l=S.log[c.m]||(S.log[c.m]={s:0,d:0});l.s++;
+  const l=S.log[logKey(c)]||(S.log[logKey(c)]={s:0,d:0});l.s++;
   beep(620,.05);
   const el=document.querySelector(`.stall[data-i="${i}"]`);if(el)el.classList.add('scanning');
   const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -430,7 +486,7 @@ function roll(){
 }
 function alarm(c){
   stopBypass();ui.sheet=null;c.state='locked';
-  toast('Alarm. The '+M[c.m].name+' is locked down for the night.');
+  toast('Alarm. The '+info(c).name+' is locked down for the night.');
   addHeat(15);
 }
 function takeCar(i){
@@ -441,7 +497,7 @@ function takeCar(i){
     if(S.jam>0){S.jam--;c.jammed=true;msg+=' Jammer burned, tracker dark.'}
     else{c.hot=true;msg+=' It has a live tracker and you have no jammer.'}
   }
-  S.carried.push({m:c.m,year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
+  S.carried.push({m:c.m,real:c.real,key:logKey(c),fam:c.fam,year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
   S.stats.taken++;
   toast(msg);
   addHeat(3+(c.hot?20:0));
@@ -455,10 +511,10 @@ function endNight(opt){
     const o=bestOrder(c,used);let pay,to;
     if(o){used.add(o.id);pay=payout(c,o);to=o.buyer+' (wish list, '+o.mult.toFixed(2)+'x)'}
     else{pay=scrap(c);to='Salvage yard (40%)'}
-    const l=S.log[c.m]||(S.log[c.m]={s:0,d:0});
+    const l=S.log[logKey(c)]||(S.log[logKey(c)]={s:0,d:0});
     let bonus=0;if(!l.d){bonus=r10(pay*.1)}
     l.d++;total+=pay+bonus;S.stats.delivered++;
-    lines.push({car:full(c)+" '"+String(c.year).slice(2),to,pay,bonus,hot:c.hot});
+    lines.push({car:full(c)+yy(c),to,pay,bonus,hot:c.hot});
   });
   S.cash+=total;S.stats.earned+=total;
   let expired=0;
@@ -477,7 +533,77 @@ function buy(k){
   S.cash-=lv.c;S.up[k]++;beep(760);toast(lv.n+' installed.');
 }
 
+/* ---------- Street mode: photo in, real car parked in a stall ---------- */
+async function shrink(file){
+  let src,w,h;
+  if(window.createImageBitmap){src=await createImageBitmap(file);w=src.width;h=src.height}
+  else{src=await new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=URL.createObjectURL(file)});w=src.naturalWidth;h=src.naturalHeight}
+  if(!w||!h)throw new Error('empty');
+  const draw=max=>{const k=Math.min(1,max/Math.max(w,h)),cv=document.createElement('canvas');cv.width=Math.round(w*k);cv.height=Math.round(h*k);cv.getContext('2d').drawImage(src,0,0,cv.width,cv.height);return cv};
+  const blob=await new Promise(ok=>draw(1024).toBlob(ok,'image/jpeg',.82));
+  if(!blob)throw new Error('encode');
+  return {blob,thumb:draw(200).toDataURL('image/jpeg',.6)};
+}
+function setStatus(t){scanStatus=t;renderLot()}
+async function onPhoto(file){
+  if(!file||idBusy||S.mode!=='street'||S.phase!=='play'||S.summary)return;
+  if(S.lot.indexOf(null)<0){toast('Every stall is taken. Call it a night.');return}
+  idBusy=true;setStatus('Reading the photo…');
+  let shot,id=null,why='';
+  try{shot=await shrink(file)}catch(e){idBusy=false;setStatus('');toast('That file did not open as a photo. Try another shot.');return}
+  if(sampleFn){
+    try{
+      if(canImg===null){const lim=await sampleFn.limits();canImg=!!(lim&&lim.images)}
+      if(canImg){setStatus('Identifying the car…');id=await sampleFn.json(ID_PROMPT,{images:[shot.blob],modelTier:'quick'})}
+    }catch(e){why=(e&&e.code)||'failed';if(why==='not_granted')sampleFn=null}
+  }
+  idBusy=false;setStatus('');
+  if(id&&id.car===false){toast('No car found in that shot. Get the whole car in frame and try again.');return}
+  if(id&&id.car){parkReal(normalize(id),shot.thumb);return}
+  pending={thumb:shot.thumb};ui.sheet={type:'manual'};
+  if(why==='rate_limited')toast('Claude is busy right now. Tag this one yourself.');
+  else if(why&&why!=='not_granted')toast('The car could not be identified. Tag it yourself.');
+  render();
+}
+function normalize(id){
+  const cls=CLS[id.cls]?id.cls:'Sedan';
+  const shape=cls==='Classic'?'classic':SHAPES.includes(id.shape)?id.shape:CLASS_SHAPE[cls];
+  const fam=COLORS.includes(id.color)?id.color:'gray';
+  const yr=Math.round(+id.year),cond=+id.cond;
+  return {make:clean(id.make)||'Unknown',name:clean(id.model)||cls,cls,shape,fam,
+    hex:/^#[0-9a-f]{6}$/i.test(id.hex||'')?id.hex:COLOR_HEX[fam],
+    year:yr>=1900&&yr<=2027?yr:null,cond:Number.isFinite(cond)&&cond>0?clamp(Math.round(cond),30,100):RI(40,95)};
+}
+function parkReal(n,thumb){
+  const key='r:'+(n.make+' '+n.name).toLowerCase();
+  if(S.lot.some(c=>c&&c.key===key&&c.fam===n.fam)){toast('You already scanned that '+n.name+' tonight. Find a different car.');return}
+  const i=S.lot.indexOf(null);
+  if(i<0){toast('Every stall is taken. Call it a night.');return}
+  const c=CLS[n.cls],bait=S.night>=4&&!!c.bait&&Math.random()<.06;
+  const car={id:uid(),real:{make:n.make,name:n.name,cls:n.cls,shape:n.shape},key,fam:n.fam,hex:n.hex,
+    pname:n.fam[0].toUpperCase()+n.fam.slice(1),year:n.year,cond:bait?Math.max(n.cond,94):n.cond,
+    sec:RI(c.sec[0],c.sec[1]),tracker:bait?false:Math.random()<c.trk,bait,thumb:safeThumb(thumb),
+    scanned:true,lvl:S.up.scan,sig:false,state:'parked'};
+  car.value=r10(CLASS_BASE[n.cls]*(.45+.55*car.cond/100)*R(.85,1.15));
+  car.sig=car.lvl>=1?car.tracker:(Math.random()<.8?car.tracker:!car.tracker);
+  S.lot[i]=car;S.min-=scanCost();
+  const l=S.log[key]||(S.log[key]={s:0,d:0});
+  l.s++;l.make=n.make;l.label=n.make+' '+n.name;l.cls=n.cls;l.shape=n.shape;l.hex=n.hex;l.thumb=car.thumb;
+  beep(940,.07);pending=null;ui.sheet={type:'read',i};afterAction();
+}
+
 const ACT={
+  mode(d){
+    if(S.mode===d.m)return;
+    stopBypass();ui.sheet=null;S.mode=d.m;S.orders=[];
+    while(S.orders.length<3)S.orders.push(newOrder());
+    S.lot=genLot();
+  },
+  manual(d){
+    const cls=CLS[d.c]?d.c:'Sedan',fam=$('#mc')?$('#mc').value:'gray',t=pending?pending.thumb:'';
+    parkReal(normalize({make:$('#mk')?$('#mk').value:'',model:$('#md')?$('#md').value:'',cls,shape:CLASS_SHAPE[cls],color:fam}),t);
+    return 'skip';
+  },
   tab(d){S.tab=d.t},
   car(d){
     const i=+d.i,c=S.lot[i];
@@ -489,7 +615,7 @@ const ACT={
   pop(){pop();return 'skip'},
   roll(){roll();return 'skip'},
   walk(){stopBypass();ui.sheet=null},
-  close(){ui.sheet=null},
+  close(){ui.sheet=null;pending=null},
   backdrop(){if(ui.sheet&&ui.sheet.type==='read')ui.sheet=null},
   endnight(){endNight()},
   next(){S.summary=null;S.tab='lot'},
@@ -505,6 +631,7 @@ document.addEventListener('click',e=>{
   if(ACT[el.dataset.act](el.dataset)==='skip')return;
   afterAction();
 });
+$('#cam').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];e.target.value='';onPhoto(f)});
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape'||!ui.sheet)return;
   stopBypass();ui.sheet=null;afterAction();
@@ -526,25 +653,32 @@ function renderTabs(){
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='view-'+S.tab));
 }
 function renderLot(){
+  const street=S.mode==='street';
+  $('#modebar').innerHTML=`<button class="${street?'on':''}" data-act="mode" data-m="street" aria-pressed="${street}">Street: real cars</button><button class="${street?'':'on'}" data-act="mode" data-m="lot" aria-pressed="${!street}">Practice lot</button>`;
   const anyScan=S.lot.some(c=>c&&c.scanned);
-  $('#hint').innerHTML=S.night===1&&!anyScan?`<p class="hint">Tap a parked car to scan it. Scans and locks eat minutes, and the attendant is back in ${S.min}.</p>`:'';
+  let hint='';
+  if(street&&!anyScan)hint='Find a real parked car and take its photo. Gander works out what it is, rolls its game stats and parks it in a stall here.';
+  else if(!street&&S.night===1&&!anyScan)hint=`Tap a parked car to scan it. Scans and locks eat minutes, and the attendant is back in ${S.min}.`;
+  $('#hint').innerHTML=hint?`<p class="hint">${hint}</p>`:'';
+  $('#scanbar').hidden=!street;$('#scanbar').classList.toggle('busy',idBusy);$('#cam').disabled=idBusy;
+  $('#scansub').textContent=scanStatus||(sampleFn?'Opens the camera. Claude identifies the car.':'Opens the camera. You tag the car yourself.');
   $('#lot').innerHTML=S.lot.map((c,i)=>{
     const flip=Math.floor(i/4)===1?' flip':'';
     if(!c)return `<div class="stall"><span class="num">${stallName(i)}</span></div>`;
-    const m=M[c.m];
+    const m=info(c);
     if(c.state==='gone')return `<div class="stall gone"><span class="num">${stallName(i)}</span><span class="tag">${c.bait?'BAIT':'TAKEN'}</span></div>`;
     const want=c.scanned&&c.state==='parked'&&bestOrder(c);
     const trk=c.scanned&&c.sig;
     const mark=want?'<span class="mark want">WANTED</span>':trk?'<span class="mark trk">TRK</span>':'';
     const cls=c.state==='locked'?'locked':c.scanned?'scanned':'unscanned';
     const tag=c.state==='locked'?'ALARM':c.scanned?m.name:'scan';
-    const label=`Stall ${stallName(i)}: ${c.scanned?full(c)+(c.state==='locked'?', alarm tripped':''):'unscanned '+PAINTS[c.paint][0].toLowerCase()+' car, tap to scan'}`;
-    return `<button class="stall ${cls}${flip}" data-act="car" data-i="${i}" aria-label="${label}"><span class="num">${stallName(i)}</span>${mark}<span class="car">${carSVG(m.shape,PAINTS[c.paint][1])}</span><span class="tag">${tag}</span></button>`;
+    const label=`Stall ${stallName(i)}: ${c.scanned?full(c)+(c.state==='locked'?', alarm tripped':''):'unscanned '+paintName(c).toLowerCase()+' car, tap to scan'}`;
+    return `<button class="stall ${cls}${flip}" data-act="car" data-i="${i}" aria-label="${label}"><span class="num">${stallName(i)}</span>${mark}<span class="car">${carSVG(m.shape,paintHex(c))}</span><span class="tag">${tag}</span></button>`;
   }).join('');
   let s='';
   for(let i=0;i<slots();i++){
     const c=S.carried[i];
-    s+=c?`<span class="slot full${c.hot?' hot':''}">${M[c.m].name}${c.hot?' (hot)':''}</span>`:'<span class="slot">Free driver</span>';
+    s+=c?`<span class="slot full${c.hot?' hot':''}">${info(c).name}${c.hot?' (hot)':''}</span>`:'<span class="slot">Free driver</span>';
   }
   $('#tray').innerHTML=`<div class="slots">${s}</div><button class="btn${S.carried.length?' go':''}" data-act="endnight">Call it a night</button>`;
 }
@@ -574,6 +708,7 @@ function renderGarage(){
   h+=`<article class="card split"><div><h3>Lay low tonight</h3><p class="meta">Skip the lot. Heat drops by 35, and every order loses a night.${S.carried.length?' Deliver the cars you are holding first.':''}</p></div>
   <button class="btn" data-act="laylow" ${S.carried.length?'disabled':''}>Stay in</button></article>`;
   h+=`<article class="card"><h3>How a night works</h3>
+  <p class="meta">On the street, each photo of a real car parks it in a stall. Only what the car is comes from the photo. Lock tier, tracker and value are rolled by the game.</p>
   <p class="meta">You get 60 minutes. A scan costs ${scanCost()} and each lock stop costs 3. Run the clock out and the attendant spots you: +8 heat.</p>
   <p class="meta">Missing a lock adds heat. Three misses trips the alarm. Heat cools every night and the run ends at 100.</p>
   <p class="meta">First delivery of each model pays a 10% logbook bonus.</p></article>`;
@@ -583,7 +718,12 @@ function renderGarage(){
 }
 function renderLog(){
   const done=MODELS.filter(m=>S.log[m.id]&&S.log[m.id].d).length;
-  $('#logbook').innerHTML=`<h2 class="vh">Logbook</h2><p class="sub">${done} of ${MODELS.length} models delivered. Scan a car to identify it, deliver one to stamp it.</p><div class="log">`+
+  const reals=Object.keys(S.log).filter(k=>k.startsWith('r:'));
+  const street=reals.length?`<h3 class="lh">Street finds: ${reals.length} real model${reals.length>1?'s':''}</h3><div class="log">`+reals.map(k=>{
+    const l=S.log[k],t=safeThumb(l.thumb),sh=SHAPES.includes(l.shape)?l.shape:'sedan',hx=/^#[0-9a-f]{6}$/i.test(l.hex||'')?l.hex:'#8a8497';
+    return `<div class="cell${l.d?' done':''}">${t?`<img src="${t}" alt="">`:carSVG(sh,hx)}<b>${clean(l.label)}</b><span>${l.d?'Delivered '+l.d:'Scanned '+l.s}</span></div>`;
+  }).join('')+'</div>':'';
+  $('#logbook').innerHTML=`<h2 class="vh">Logbook</h2><p class="sub">Every real car you scan lands here. Deliver one to stamp it.</p>${street}<h3 class="lh">Practice lot: ${done} of ${MODELS.length} delivered</h3><div class="log">`+
   MODELS.map(m=>{
     const l=S.log[m.id];
     if(!l)return `<div class="cell unseen">${carSVG(m.shape,'#888')}<b>Not seen yet</b><span>${m.cls}</span></div>`;
@@ -591,7 +731,7 @@ function renderLog(){
   }).join('')+'</div>';
 }
 function readHTML(i){
-  const c=S.lot[i],m=M[c.m],o=c.state==='parked'?bestOrder(c):null,stops=STOPS[c.sec-1];
+  const c=S.lot[i],m=info(c),o=c.state==='parked'?bestOrder(c):null,stops=STOPS[c.sec-1],shot=safeThumb(c.thumb);
   const lo=Math.round(c.value*.8/50)*50,hi=Math.round(c.value*1.2/50)*50;
   const trk=c.lvl>=1?(c.tracker?'<span class="bad">Tracker fitted</span>':'<span class="good">Clear</span>')
     :(c.sig?'<span class="bad">Faint signal</span>':'<span class="good">No signal</span>')+' <span class="sub">(unverified, right 4 times in 5)</span>';
@@ -603,19 +743,20 @@ function readHTML(i){
   if(o)notes+=`<p class="note"><b>${o.buyer} wants this.</b> Pays ${o.mult.toFixed(2)}x fence${c.lvl>=1?', about '+money(payout(c,o)):''}.</p>`;
   if(c.state==='locked')notes+=`<p class="note bad">Alarm tripped. This one is locked down until tomorrow.</p>`;
   const noRoom=S.carried.length>=slots();
-  return `<h2><small>STALL ${stallName(i)} · ${m.cls.toUpperCase()} · ${c.plate}</small>${m.make} ${m.name} '${String(c.year).slice(2)}</h2>
+  if(c.real)notes+=`<p class="sub">Game stats. Gander rolled the lock tier, tracker and value. Nothing here is read from the real car.</p>`;
+  return `<div class="headrow"><h2><small>STALL ${stallName(i)} · ${m.cls.toUpperCase()} · ${c.real?'REAL CAR':c.plate}</small>${m.make} ${m.name}${yy(c)}</h2>${shot?`<img class="shot" src="${shot}" alt="Your photo of this car">`:''}</div>
   <dl class="read">
     <dt>Security</dt><dd><span class="pips">${'●'.repeat(c.sec)}<i>${'●'.repeat(5-c.sec)}</i></span> ${SEC[c.sec]}</dd>
     <dt>Tracker</dt><dd>${trk}</dd>
     <dt>Condition</dt><dd>${cond}</dd>
     <dt>Fence value</dt><dd>${val}</dd>
-    <dt>Paint</dt><dd>${PAINTS[c.paint][0]}</dd>
+    <dt>Paint</dt><dd>${paintName(c)}</dd>
   </dl>${notes}
   <div class="row">${c.state==='parked'?`<button class="btn go" data-act="take" data-i="${i}" data-focus ${noRoom?'disabled':''}>Take it<small>${noRoom?'No free driver':stops+' lock'+(stops>1?'s':'')+', '+stops*3+' min or more'}</small></button>`:''}
   <button class="btn" data-act="close" ${c.state==='parked'?'':'data-focus'}>Leave it</button></div>`;
 }
 function bypassHTML(){
-  const c=S.lot[B.i],m=M[c.m];
+  const c=S.lot[B.i],m=info(c);
   let pips='';for(let k=0;k<B.stops;k++)pips+=`<i class="${k<B.done?'on':''}"></i>`;
   return `<h2><small>${SEC[c.sec].toUpperCase()} · LOCK ${Math.min(B.done+1,B.stops)} OF ${B.stops}</small>${m.make} ${m.name}</h2>
   <div class="track" aria-hidden="true"><div class="zone" style="left:${B.c-B.w/2}%;width:${B.w}%"></div><div class="needle" id="needle" style="left:${needlePos()}%"></div></div>
@@ -642,6 +783,15 @@ function bustedHTML(){
   <div><p>Best run so far</p><b>${money(S.best.cash)}</b></div></div>
   <button class="btn go" data-act="restart" data-focus>Start a new run</button>`;
 }
+function manualHTML(){
+  const t=pending?safeThumb(pending.thumb):'';
+  return `<div class="headrow"><h2><small>TAG IT YOURSELF</small>What did you shoot?</h2>${t?`<img class="shot" src="${t}" alt="Your photo">`:''}</div>
+  <p class="sub">Automatic identification is not available here, so name the car and pick its class. Tapping a class parks it.</p>
+  <div class="row"><input class="field" id="mk" maxlength="24" placeholder="Make" aria-label="Make" autocomplete="off"><input class="field" id="md" maxlength="24" placeholder="Model" aria-label="Model" autocomplete="off"></div>
+  <select class="field" id="mc" aria-label="Paint color">${COLORS.map(c=>`<option value="${c}"${c==='gray'?' selected':''}>${c[0].toUpperCase()+c.slice(1)} paint</option>`).join('')}</select>
+  <div class="chips">${Object.keys(CLS).map(c=>`<button class="btn" data-act="manual" data-c="${c}">${c}</button>`).join('')}</div>
+  <button class="btn quiet" data-act="close">Discard this photo</button>`;
+}
 let lastSheet='';
 function renderSheet(){
   const el=$('#sheet');let h='',key='';
@@ -649,7 +799,8 @@ function renderSheet(){
   else if(S.summary){h=summaryHTML();key='sum'}
   else if(ui.sheet&&ui.sheet.type==='read'&&S.lot[ui.sheet.i]){h=readHTML(ui.sheet.i);key='read'+ui.sheet.i}
   else if(ui.sheet&&ui.sheet.type==='bypass'&&B){h=bypassHTML();key='bypass'}
-  if(h)el.innerHTML=h;
+  else if(ui.sheet&&ui.sheet.type==='manual'&&pending){h=manualHTML();key='manual'}
+  if(h&&!(key==='manual'&&lastSheet==='manual'))el.innerHTML=h;
   el.classList.toggle('open',!!h);$('#backdrop').classList.toggle('open',!!h);
   if(h&&(key!==lastSheet||key==='bypass')){const f=el.querySelector('[data-focus]:not(:disabled)');if(f)f.focus({preventScroll:true})}
   lastSheet=key;
@@ -661,9 +812,11 @@ function boot(){
   save();render();
 }
 function start(data){
-  let d=data&&data.v===1?data:null;
-  if(!d){try{const raw=localStorage.getItem(KEY);if(raw){const p=JSON.parse(raw);if(p&&p.v===1)d=p}}catch(e){}}
+  const ok=p=>p&&(p.v===1||p.v===2);
+  let d=ok(data)?data:null;
+  if(!d){try{const raw=localStorage.getItem(KEY);if(raw){const p=JSON.parse(raw);if(ok(p))d=p}}catch(e){}}
   S=d||fresh();
+  if(S.v===1){S.v=2;S.mode='lot'}
   if(!S.orders||!S.lot||!S.up)S=fresh();
   boot();
 }
@@ -671,6 +824,9 @@ if(window.claude&&window.claude.hot){
   window.claude.hot.snapshot(()=>S);
   if(window.claude.hot.ready)window.claude.hot.ready(start);else start(window.claude.hot.data||{});
 }else start({});
+if(window.claude&&window.claude.use){
+  Promise.resolve(window.claude.use('sample')).then(fn=>{if(fn){sampleFn=fn;renderLot()}}).catch(()=>{});
+}
 </script>
 </body>
 </html>
