@@ -4,11 +4,24 @@
 import * as ort from './ort.wasm.min.mjs';
 ort.env.wasm.numThreads=1;
 let ready=null;
+/* A model comes either as its .onnx file, or as base64 JSON parts in packed/ where the host only serves data files. */
+async function model(name){
+  const here=f=>new URL(f,import.meta.url).href;
+  try{const r=await fetch(here('./'+name+'.onnx'));if(r.ok&&!/text\/html/.test(r.headers.get('content-type')||''))return new Uint8Array(await r.arrayBuffer())}catch(e){}
+  const index=await (await fetch(here('./packed/models.json'))).json(),info=index[name],bytes=new Uint8Array(info.bytes);
+  let off=0;
+  for(let i=1;i<=info.parts;i++){
+    const part=await (await fetch(here('./packed/'+name+'.'+i+'.json'))).json(),s=part.data,step=1<<20;
+    for(let k=0;k<s.length;k+=step){const bin=atob(s.slice(k,k+step));for(let j=0;j<bin.length;j++)bytes[off++]=bin.charCodeAt(j)}
+  }
+  if(off!==info.bytes)throw new Error('model size');
+  return bytes;
+}
 function load(){
   if(!ready)ready=(async()=>{
-    const here=f=>new URL(f,import.meta.url).href,o={executionProviders:['wasm']};
-    const enc=await ort.InferenceSession.create(here('./mobile_sam.encoder.onnx'),o);
-    const dec=await ort.InferenceSession.create(here('./mobile_sam.decoder.onnx'),o);
+    const o={executionProviders:['wasm']};
+    const enc=await ort.InferenceSession.create(await model('mobile_sam.encoder'),o);
+    const dec=await ort.InferenceSession.create(await model('mobile_sam.decoder'),o);
     return {enc,dec};
   })().catch(e=>{ready=null;throw e});
   return ready;

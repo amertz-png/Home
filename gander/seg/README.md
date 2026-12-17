@@ -11,3 +11,5 @@
 | `mobile_sam.decoder.onnx` | SAM mask decoder, 17 MB | Apache-2.0 | no |
 
 Run `sh fetch-models.sh` to download the three large files. If they are missing the game falls back to its quick cutout.
+
+Some hosts serve data files but not `.onnx`. For those, `node pack-models.mjs` writes the two models as base64 JSON parts into `packed/`, which `worker.js` reads when the `.onnx` files are absent.

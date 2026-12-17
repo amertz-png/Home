@@ -1535,7 +1535,7 @@ function renderShop(){
   <p class="meta">First delivery of each model pays a 10% logbook bonus.</p>
   <p class="meta">The shop buys clean cars from your garage at 65% of fence value: 70% condition or better, no live tracker. Salvage takes anything at 40%.</p>
   <p class="meta">Your garage and logbook carry over between runs. A kept car with a live tracker adds 6 heat a night until you strip it.</p></article>`;
-  h+=`<div class="row"><button class="btn quiet" data-act="sound" aria-pressed="${S.sound}">Sound: ${S.sound?'on':'off'}</button><button class="btn quiet" data-act="hd" aria-pressed="${S.hd!==false}">Precision cutouts: ${S.hd!==false?'on':'off'}<small>about 60 MB, loaded once</small></button><button class="btn quiet" data-act="restart">Start a new run</button></div>
+  h+=`<div class="row"><button class="btn quiet" data-act="sound" aria-pressed="${S.sound}">Sound: ${S.sound?'on':'off'}</button><button class="btn quiet" data-act="hd" aria-pressed="${S.hd!==false}">Precision cutouts: ${S.hd!==false?'on':'off'}<small>a large model, loaded once</small></button><button class="btn quiet" data-act="restart">Start a new run</button></div>
   <p class="sub">Best run: ${money(Math.max(S.best.cash,S.cash))}, night ${Math.max(S.best.night,S.night)}. The logbook carries over between runs.</p>`;
   $('#shop').innerHTML=h;
 }
