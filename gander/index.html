@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gander night shift</title>
-<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. You photograph real parked cars with the phone camera, the page identifies each one and rolls its game stats (security level, tracker, condition and fence value), then you pop the locks in a timing mini-game and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. A camera car-spotting and heist management game with upgrades, a practice lot of invented cars and a logbook to complete.">
+<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. You photograph real parked cars with the phone camera, the page identifies each one and rolls its game stats (security level, tracker, condition and fence value), then you pop the locks in a timing mini-game and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. A camera car-spotting heist game with a garage for keeping and customizing cars, upgrades, a practice lot and a logbook.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Big+Shoulders+Display:wght@700;900&display=swap" rel="stylesheet">
 <style>
@@ -128,8 +128,8 @@ button.stall:hover{background:rgba(255,176,46,.06)}
 .row .btn{flex:1}
 
 /* Tabs */
-.tabs{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--asphalt)}
-.tabs button{border:0;background:none;padding:13px 4px 14px;font-family:var(--font-display);font-weight:700;font-size:17px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);border-top:3px solid transparent}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:var(--asphalt)}
+.tabs button{border:0;background:none;padding:13px 2px 14px;font-family:var(--font-display);font-weight:700;font-size:16px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);border-top:3px solid transparent}
 .tabs button.on{color:var(--chalk);border-top-color:var(--sodium)}
 .tabs em{font-style:normal;color:var(--sodium)}
 
@@ -142,6 +142,30 @@ button.stall:hover{background:rgba(255,176,46,.06)}
 .card.split>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
 .pips{letter-spacing:2px;color:var(--sodium)}
 .pips i{font-style:normal;color:var(--line)}
+
+/* Garage */
+.bays{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bay{border:1px solid var(--line);border-radius:8px;background:var(--asphalt-3);padding:10px 8px 12px;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;min-height:196px;text-align:center}
+button.bay:hover{border-color:var(--sodium)}
+.bay svg{height:112px;width:auto;margin:8px 0 10px}
+.bay b{font-size:14px;font-weight:600;line-height:1.15}
+.bay span{font-size:12.5px;color:var(--dim)}
+.bay .live{color:var(--sodium);font-weight:600}
+.bay.empty{border-style:dashed;background:none;justify-content:center;color:var(--dim);font-size:13.5px}
+.stage{position:sticky;top:0;z-index:2;background:var(--asphalt-2);margin:-16px -16px 0;padding:16px 16px 6px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.preview{position:relative;height:124px;border-radius:6px;background:repeating-linear-gradient(90deg,transparent 0 46px,rgba(239,233,218,.07) 46px 48px),var(--asphalt)}
+.preview svg{position:absolute;left:50%;top:50%;width:105px;height:210px;transform:translate(-50%,-50%) rotate(90deg)}
+.shot.sm{width:64px;height:48px}
+.sw{display:flex;flex-wrap:wrap;gap:8px}
+.swb{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);padding:0}
+.swb.on{border-color:var(--chalk);box-shadow:0 0 0 2px var(--sodium)}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:none;border-radius:6px;padding:7px 10px;font-size:14px;font-weight:500}
+.chip small{margin-left:6px;color:var(--dim);font-size:12px}
+.chip.on{border-color:var(--sodium);color:var(--sodium);background:rgba(255,176,46,.08)}
+.keepbtn{flex:none;padding:7px 12px;font-size:14px}
+.keepbtn.on{background:var(--clear);border-color:var(--clear);color:#06231f}
+.rc .pick{align-items:center}
 
 /* Logbook */
 .log{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -186,6 +210,7 @@ button.stall:hover{background:rgba(255,176,46,.06)}
 .rc{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0}
 .rc div{display:flex;justify-content:space-between;gap:12px}
 .rc span{color:var(--dim);font-size:13px;display:block}
+.rc span.bad{display:inline;color:var(--tail)}
 .rc .tot{font-family:var(--font-display);font-weight:900;font-size:24px;border-top:1px dashed var(--line);padding-top:8px}
 
 .toast{position:absolute;left:16px;right:16px;top:12px;padding:10px 12px;background:var(--chalk);color:#191622;border-radius:6px;font-weight:500;font-size:14px;transform:translateY(calc(-100% - 24px));transition:transform .2s;z-index:5;pointer-events:none}
@@ -206,6 +231,7 @@ button.stall:hover{background:rgba(255,176,46,.06)}
     <li><b>Scan.</b> Photograph a real parked car. Gander identifies it and rolls its game stats: lock tier, tracker, condition, fence value.</li>
     <li><b>Pop.</b> Stop the needle in the green to beat each lock. Miss three times and the alarm goes.</li>
     <li><b>Deliver.</b> Buyers pay well over fence for what is on their list. Everything else goes to salvage.</li>
+    <li><b>Keep.</b> Park the good ones in your garage and make them yours: paint, livery, spoiler, underglow.</li>
     <li><b>Stay cool.</b> Heat at 100 ends the run.</li>
   </ol>
 </aside>
@@ -224,7 +250,8 @@ button.stall:hover{background:rgba(255,176,46,.06)}
     <div class="tray" id="tray"></div>
   </section>
   <section class="view" id="view-orders"><div class="pad" id="orders"></div></section>
-  <section class="view" id="view-garage"><div class="pad" id="garage"></div></section>
+  <section class="view" id="view-garage"><div class="pad" id="bays"></div></section>
+  <section class="view" id="view-shop"><div class="pad" id="shop"></div></section>
   <section class="view" id="view-logbook"><div class="pad" id="logbook"></div></section>
 
   <nav class="tabs" id="tabs"></nav>
@@ -277,7 +304,20 @@ const MODELS=[
 const M=Object.fromEntries(MODELS.map(m=>[m.id,m]));
 const SEC=['','Door locks only','Steering lock','Immobiliser','Alarm and immobiliser','Biometric start'];
 const STOPS=[1,1,2,2,3];
-const PAINTS=[['Bone white','#e6dfcd'],['Signal red','#c43a30'],['Harbor blue','#2f62a3'],['Lamp gold','#d39a2e'],['Sea glass','#5fa596'],['Gunmetal','#646a78'],['Plum','#75457a'],['Soot black','#34323e'],['Rust orange','#b55a2c'],['Pool teal','#2c8c93']];
+const PAINTS=[['Bone white','#e6dfcd','white'],['Signal red','#c43a30','red'],['Harbor blue','#2f62a3','blue'],['Lamp gold','#d39a2e','yellow'],['Sea glass','#5fa596','green'],['Gunmetal','#646a78','gray'],['Plum','#75457a','purple'],['Soot black','#34323e','black'],['Rust orange','#b55a2c','orange'],['Pool teal','#2c8c93','blue']];
+/* Garage: respray swatches and bolt-on parts. Each part is [id, label, price]. */
+const SWATCH=[['Bone white','#e6dfcd','white'],['Soot black','#2b2a33','black'],['Gunmetal','#646a78','gray'],['Silver','#b3b7bf','silver'],['Signal red','#c43a30','red'],['Rust orange','#c9682c','orange'],['Lamp gold','#d8a935','yellow'],['Lime','#9bc53d','green'],['Forest','#2f6b4a','green'],['Pool teal','#2c8c93','blue'],['Harbor blue','#2f62a3','blue'],['Midnight','#232a55','blue'],['Plum','#75457a','purple'],['Hot pink','#e0559b','pink']];
+const MODS=[
+  {k:'finish',name:'Finish',opts:[['gloss','Gloss',0],['matte','Matte',300],['metallic','Metallic',450],['chrome','Chrome',1500]]},
+  {k:'livery',name:'Livery',opts:[['none','None',0],['stripes','Twin stripes',250],['offset','Side stripe',250],['hood','Hood panel',200],['roof','Two-tone roof',300]]},
+  {k:'spoiler',name:'Spoiler',opts:[['none','None',0],['lip','Lip',300],['wing','Wing',700]]},
+  {k:'tint',name:'Glass',opts:[['stock','Stock',0],['smoke','Smoke',150],['limo','Limo',300]]},
+  {k:'kit',name:'Body kit',opts:[['stock','Stock',0],['wide','Wide body',900]]},
+  {k:'roof',name:'Roof',opts:[['none','Bare',0],['rack','Rack',200],['lightbar','Light bar',350],['sunroof','Sunroof',250]]},
+  {k:'glow',name:'Underglow',opts:[['none','Off',0],['#ffb02e','Amber',500],['#62d6c3','Teal',500],['#b06cff','Violet',500],['#ff4b3a','Red',500]]}
+];
+const STOCK_MODS={finish:'gloss',livery:'none',accent:'#efe9da',spoiler:'none',tint:'stock',glow:'none',kit:'stock',roof:'none'};
+const PAINT_COST=200,STRIP_COST=400,BAYS=[4,6,8,12],BAY_COST=[2500,7000,15000];
 const BUYERS=[['Dez','ships out of Pier 9'],['Lucho','runs a body shop'],['Auntie Bex','collector, pays cash'],['The Twins','export, no questions'],['Marguerite','film-car broker'],["Cap'n Roy",'island ferries']];
 const SHOP=[
   {k:'scan',name:'Scanner firmware',lv:[{n:'Deep read',c:1200,d:'Exact condition and value, tracker readings you can trust. Scans drop to 3 min.'},{n:'Full spectrum',c:4500,d:'Calls out bait cars. Scans drop to 2 min.'}]},
@@ -318,18 +358,45 @@ const safeThumb=t=>typeof t==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+\/=
 const yy=c=>c.year?" '"+String(c.year).slice(2):'';
 const band=n=>n>=85?'Mint':n>=70?'Clean':n>=50?'Fair':'Rough';
 
-function carSVG(shape,color){
-  const d={hatch:[30,58],sedan:[30,68],coupe:[31,66],suv:[34,70],truck:[34,76],van:[34,74],classic:[32,76]}[shape];
-  const w=d[0],h=d[1],x=(40-w)/2,y=(80-h)/2;
+let svgN=0;
+const hexOk=v=>/^#[0-9a-f]{6}$/i.test(v||'')?v:'';
+function carSVG(shape,color,o){
+  o=o||{};
+  const d={hatch:[30,58],sedan:[30,68],coupe:[31,66],suv:[34,70],truck:[34,76],van:[34,74],classic:[32,76]}[shape]||[30,68];
+  const w=d[0],h=d[1],x=(40-w)/2,y=(80-h)/2,n=++svgN,rx=shape==='van'?5:8;
   const wy=y+h*(shape==='van'?.1:(shape==='coupe'||shape==='classic')?.3:.24);
   const ry=y+h*(shape==='truck'?.5:shape==='van'?.9:shape==='hatch'?.8:.72);
-  const g='#14121b';
-  let s=`<svg viewBox="0 0 40 80" aria-hidden="true"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${shape==='van'?5:8}" fill="${color}" stroke="rgba(239,233,218,.3)"/>`;
+  const g=o.tint==='limo'?'#050508':o.tint==='smoke'?'#1a1f2b':o.tint==='stock'?'#32405a':'#14121b';
+  const ac=hexOk(o.accent)||'#efe9da',glow=hexOk(o.glow),dk='#0c0b10';
+  const body=f=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}"`;
+  let s=`<svg viewBox="0 0 40 80" aria-hidden="true" style="overflow:visible">`,defs='';
+  if(glow)defs+=`<filter id="b${n}" x="-60%" y="-40%" width="220%" height="180%"><feGaussianBlur stdDeviation="3.2"/></filter>`;
+  if(o.finish==='metallic')defs+=`<linearGradient id="f${n}" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#000" stop-opacity=".3"/><stop offset=".35" stop-color="#fff" stop-opacity=".3"/><stop offset=".65" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>`;
+  if(o.finish==='chrome')defs+=`<linearGradient id="f${n}" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".8"/><stop offset=".28" stop-color="#000" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity=".85"/><stop offset=".76" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity=".65"/></linearGradient>`;
+  if(defs)s+=`<defs>${defs}</defs>`;
+  if(glow)s+=`<rect x="${x-3}" y="${y-2}" width="${w+6}" height="${h+4}" rx="${rx+2}" fill="${glow}" filter="url(#b${n})" opacity=".9"/>`;
+  if(o.kit==='wide')for(const fx of [x-1.7,x+w-1.3])for(const fy of [y+h*.13,y+h*.68]){
+    const r=`<rect x="${fx}" y="${fy}" width="3" height="${h*.18}" rx="1.5"`;
+    s+=r+` fill="${color}"/>`+r+` fill="rgba(0,0,0,.3)"/>`;
+  }
+  s+=body(color)+` stroke="rgba(239,233,218,.3)"/>`;
+  if(o.livery==='stripes')s+=`<rect x="15.2" y="${y+1}" width="3.2" height="${h-2}" fill="${ac}"/><rect x="21.6" y="${y+1}" width="3.2" height="${h-2}" fill="${ac}"/>`;
+  if(o.livery==='offset')s+=`<rect x="${x+5.5}" y="${y+1}" width="4.2" height="${h-2}" fill="${ac}"/>`;
+  if(o.livery==='hood')s+=`<rect x="${x+3}" y="${y+4.5}" width="${w-6}" height="${Math.max(3,wy-y-5.5)}" rx="2.5" fill="${ac}"/>`;
+  if(o.finish==='metallic'||o.finish==='chrome')s+=body(`url(#f${n})`)+`/>`;
+  if(o.finish==='matte')s+=body('rgba(20,18,27,.18)')+`/>`;
   s+=`<polygon points="${x+3},${wy+7} ${x+5},${wy} ${x+w-5},${wy} ${x+w-3},${wy+7}" fill="${g}"/>`;
-  s+=`<rect x="${x+3}" y="${wy+7}" width="${w-6}" height="${Math.max(2,ry-wy-7)}" fill="rgba(255,255,255,.14)"/>`;
+  const rh=Math.max(2,ry-wy-7);
+  if(o.livery==='roof')s+=`<rect x="${x+3}" y="${wy+7}" width="${w-6}" height="${rh}" fill="${ac}"/>`;
+  else if(o.finish!=='matte')s+=`<rect x="${x+3}" y="${wy+7}" width="${w-6}" height="${rh}" fill="rgba(255,255,255,.14)"/>`;
+  if(o.roof==='sunroof')s+=`<rect x="${x+7.5}" y="${wy+9}" width="${w-15}" height="${Math.min(10,rh*.5)}" rx="1.5" fill="${g}" stroke="rgba(255,255,255,.25)" stroke-width=".5"/>`;
   if(shape==='truck')s+=`<rect x="${x+3}" y="${ry+3}" width="${w-6}" height="${y+h-5-ry-3}" rx="2" fill="rgba(0,0,0,.4)"/>`;
   else if(shape!=='van')s+=`<polygon points="${x+3},${ry} ${x+w-3},${ry} ${x+w-5},${ry+5} ${x+5},${ry+5}" fill="${g}"/>`;
   if(shape==='classic')s+=`<rect x="19.4" y="${y+3}" width="1.2" height="${h*.22}" fill="rgba(255,255,255,.55)"/>`;
+  if(o.roof==='rack')s+=`<rect x="${x+4.5}" y="${wy+8.5}" width="1.2" height="${Math.max(2,rh-3)}" fill="${dk}"/><rect x="${x+w-5.7}" y="${wy+8.5}" width="1.2" height="${Math.max(2,rh-3)}" fill="${dk}"/><rect x="${x+2}" y="${wy+10}" width="${w-4}" height="1.5" fill="${dk}"/><rect x="${x+2}" y="${wy+5+rh-1}" width="${w-4}" height="1.5" fill="${dk}"/>`;
+  if(o.roof==='lightbar')s+=`<rect x="${x+6}" y="${wy+7.6}" width="${w-12}" height="2.6" rx="1" fill="#fff3c4" stroke="${dk}" stroke-width=".6"/>`;
+  if(o.spoiler==='lip')s+=`<rect x="${x+4}" y="${y+h-5.4}" width="${w-8}" height="1.9" rx=".9" fill="${dk}"/>`;
+  if(o.spoiler==='wing')s+=`<rect x="${x-.8}" y="${y+h-8.4}" width="${w+1.6}" height="3.4" rx="1" fill="${dk}"/><rect x="${x+2}" y="${y+h-7.3}" width="${w-4}" height="1.1" fill="${ac}"/>`;
   s+=`<rect x="${x+3}" y="${y+1.5}" width="6" height="2.5" rx="1" fill="#fff3c4"/><rect x="${x+w-9}" y="${y+1.5}" width="6" height="2.5" rx="1" fill="#fff3c4"/>`;
   s+=`<rect x="${x+3}" y="${y+h-3.5}" width="6" height="2" rx="1" fill="#ff4b3a"/><rect x="${x+w-9}" y="${y+h-3.5}" width="6" height="2" rx="1" fill="#ff4b3a"/></svg>`;
   return s;
@@ -337,10 +404,11 @@ function carSVG(shape,color){
 
 /* ---------- State ---------- */
 let S,B=null,busy=false,toastT=0,sampleFn=null,canImg=null,idBusy=false,scanStatus='',pending=null;
-const ui={sheet:null};
+const ui={sheet:null,confirm:null};
 function fresh(keep){
   return {v:2,mode:keep?keep.mode:'street',night:1,cash:500,heat:0,min:60,seq:1,up:{scan:0,kit:0,drivers:0,plates:0},jam:1,
     orders:[],lot:[],carried:[],log:keep?keep.log:{},best:keep?keep.best:{cash:0,night:0},
+    garage:keep?keep.garage||[]:[],bays:keep?keep.bays||0:0,
     tab:'lot',phase:'play',summary:null,sound:keep?keep.sound:true,retired:false,
     stats:{taken:0,delivered:0,earned:0}};
 }
@@ -402,8 +470,39 @@ function matches(c,o){
     :o.kind==='make'?!!c.real&&c.real.make.toLowerCase()===String(o.target).toLowerCase():false;
   return hit&&c.cond>=o.minCond;
 }
-const payout=(c,o)=>r10(c.value*o.mult*(c.hot?.7:1));
-const scrap=c=>r10(c.value*.4*(c.hot?.7:1));
+function modValue(c){
+  if(!c.mods)return 0;
+  let t=c.stock&&c.hex!==c.stock?PAINT_COST:0;
+  for(const m of MODS){const p=m.opts.find(x=>x[0]===c.mods[m.k]);if(p)t+=p[2]}
+  return r10(t*.6);
+}
+const worth=c=>c.value+modValue(c);
+const payout=(c,o)=>r10(worth(c)*o.mult*(c.hot?.7:1));
+const scrap=c=>r10(worth(c)*.4*(c.hot?.7:1));
+const bays=()=>BAYS[S.bays||0];
+const gcar=()=>ui.sheet&&ui.sheet.type==='gar'?S.garage.find(c=>c.id===ui.sheet.id):null;
+const plateClean=t=>String(t||'').toUpperCase().replace(/[^A-Z0-9 ]/g,'').slice(0,8);
+const gname=c=>clean(c.nick)||full(c);
+function sellCar(c,o){
+  const pay=o?payout(c,o):scrap(c);
+  const l=S.log[logKey(c)]||(S.log[logKey(c)]={s:0,d:0});
+  const bonus=l.d?0:r10(pay*.1);
+  l.d++;S.cash+=pay+bonus;S.stats.earned+=pay+bonus;S.stats.delivered++;
+  return {pay,bonus,to:o?o.buyer+' (wish list, '+o.mult.toFixed(2)+'x)':'Salvage yard (40%)'};
+}
+function toGarage(c){
+  const hex=hexOk(c.hex)||'#646a78';
+  S.garage.push({id:uid(),m:c.m,real:c.real,key:c.key,fam:c.fam,hex,stock:hex,pname:c.pname||'Factory paint',year:c.year,cond:c.cond,value:c.value,
+    hot:!!c.hot,thumb:c.thumb||'',plate:plateClean(c.plate),nick:'',mods:Object.assign({},STOCK_MODS)});
+}
+function planHaul(){
+  const used=new Set();let room=bays()-S.garage.length;
+  return S.carried.map(c=>{
+    if(c.keep&&room>0){room--;return {keep:true}}
+    const o=bestOrder(c,used);if(o)used.add(o.id);
+    return {o,pay:o?payout(c,o):scrap(c)};
+  });
+}
 function bestOrder(c,skip){
   let b=null;
   for(const o of S.orders){if(skip&&skip.has(o.id))continue;if(matches(c,o)&&(!b||o.mult>b.mult))b=o}
@@ -497,7 +596,7 @@ function takeCar(i){
     if(S.jam>0){S.jam--;c.jammed=true;msg+=' Jammer burned, tracker dark.'}
     else{c.hot=true;msg+=' It has a live tracker and you have no jammer.'}
   }
-  S.carried.push({m:c.m,real:c.real,key:logKey(c),fam:c.fam,year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
+  S.carried.push({m:c.m,real:c.real,key:logKey(c),fam:c.fam||(c.real?'':PAINTS[c.paint][2]),hex:paintHex(c),pname:paintName(c),thumb:c.thumb||'',plate:c.plate||'',year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
   S.stats.taken++;
   toast(msg);
   addHeat(3+(c.hot?20:0));
@@ -506,23 +605,24 @@ function endNight(opt){
   opt=opt||{};
   const before=S.heat;
   if(opt.forced){addHeat(8);if(S.phase==='busted')return}
-  const lines=[],used=new Set();let total=0;
+  const lines=[],used=new Set();let total=0,kept=0;
   S.carried.sort((a,b)=>b.value-a.value).forEach(c=>{
-    const o=bestOrder(c,used);let pay,to;
-    if(o){used.add(o.id);pay=payout(c,o);to=o.buyer+' (wish list, '+o.mult.toFixed(2)+'x)'}
-    else{pay=scrap(c);to='Salvage yard (40%)'}
-    const l=S.log[logKey(c)]||(S.log[logKey(c)]={s:0,d:0});
-    let bonus=0;if(!l.d){bonus=r10(pay*.1)}
-    l.d++;total+=pay+bonus;S.stats.delivered++;
-    lines.push({car:full(c)+yy(c),to,pay,bonus,hot:c.hot});
+    if(c.keep&&S.garage.length<bays()){
+      toGarage(c);kept++;
+      const l=S.log[logKey(c)]||(S.log[logKey(c)]={s:0,d:0});l.d++;
+      lines.push({car:full(c)+yy(c),to:'Your garage',pay:0,bonus:0,hot:c.hot,kept:true});return;
+    }
+    const o=bestOrder(c,used);if(o)used.add(o.id);
+    const r=sellCar(c,o);total+=r.pay+r.bonus;
+    lines.push({car:full(c)+yy(c),to:r.to,pay:r.pay,bonus:r.bonus,hot:c.hot});
   });
-  S.cash+=total;S.stats.earned+=total;
   let expired=0;
   S.orders=S.orders.filter(o=>{if(used.has(o.id))return false;o.nights--;if(o.nights<=0){expired++;return false}return true});
   const cool=opt.laylow?35:(S.up.plates?22:14);
-  S.heat=clamp(S.heat-cool,0,100);
+  const live=S.garage.filter(c=>c.hot).length;
+  S.heat=Math.min(99,clamp(S.heat-cool,0,100)+6*live);
   let retired=false;if(!S.retired&&S.cash>=GOAL){S.retired=true;retired=true}
-  S.summary={night:S.night,lines,total,expired,before,after:S.heat,forced:!!opt.forced,laylow:!!opt.laylow,retired};
+  S.summary={night:S.night,lines,total,expired,before,after:S.heat,forced:!!opt.forced,laylow:!!opt.laylow,retired,kept,live};
   S.carried=[];S.night++;S.min=60;
   while(S.orders.length<3)S.orders.push(newOrder());
   S.lot=genLot();
@@ -615,9 +715,48 @@ const ACT={
   pop(){pop();return 'skip'},
   roll(){roll();return 'skip'},
   walk(){stopBypass();ui.sheet=null},
-  close(){ui.sheet=null;pending=null},
-  backdrop(){if(ui.sheet&&ui.sheet.type==='read')ui.sheet=null},
-  endnight(){endNight()},
+  close(){ui.sheet=null;pending=null;ui.confirm=null},
+  backdrop(){if(ui.sheet&&['read','haul','gar'].includes(ui.sheet.type)){ui.sheet=null;ui.confirm=null}},
+  endnight(){
+    if(!S.carried.length)return endNight();
+    S.carried.sort((a,b)=>b.value-a.value);ui.sheet={type:'haul'};
+  },
+  confirmnight(){ui.sheet=null;endNight()},
+  keep(d){
+    const c=S.carried[+d.i];if(!c)return;
+    if(!c.keep&&S.carried.filter(x=>x.keep).length>=bays()-S.garage.length){toast('No empty bay. Sell a car or add bays in the Garage tab.');return}
+    c.keep=!c.keep;
+  },
+  gopen(d){ui.sheet={type:'gar',id:+d.id};ui.confirm=null},
+  bay(){const c=BAY_COST[S.bays||0];if(c&&S.cash>=c){S.cash-=c;S.bays=(S.bays||0)+1;beep(760);toast('Bays added. Room for '+bays()+' cars.')}},
+  paint(d){
+    const c=gcar(),w=SWATCH[+d.v];if(!c||!w||c.hex===w[1])return;
+    if(S.cash<PAINT_COST){toast('A respray costs '+money(PAINT_COST)+'.');return}
+    S.cash-=PAINT_COST;c.hex=w[1];c.pname=w[0];c.fam=w[2];ui.confirm=null;beep(760);
+  },
+  accent(d){const c=gcar(),w=SWATCH[+d.v];if(c&&w)c.mods.accent=w[1]},
+  mod(d){
+    const c=gcar(),m=MODS.find(x=>x.k===d.k),p=m&&m.opts.find(x=>x[0]===d.v);
+    if(!c||!p||c.mods[m.k]===p[0])return;
+    if(S.cash<p[2]){toast(p[1]+' costs '+money(p[2])+'.');return}
+    S.cash-=p[2];c.mods[m.k]=p[0];ui.confirm=null;beep(760);
+  },
+  restore(){
+    const c=gcar();if(!c||c.cond>=100)return;
+    const v100=c.value/(.45+.55*c.cond/100),cost=Math.max(50,r10((v100-c.value)*.6));
+    if(S.cash<cost)return;
+    S.cash-=cost;c.value=r10(v100);c.cond=100;beep(760);toast('Bodywork restored.');
+  },
+  strip(){const c=gcar();if(c&&c.hot&&S.cash>=STRIP_COST){S.cash-=STRIP_COST;c.hot=false;beep(760);toast('Tracker stripped and binned.')}},
+  gsell(){
+    const c=gcar();if(!c)return;
+    if(ui.confirm!==c.id){ui.confirm=c.id;return}
+    const o=bestOrder(c),r=sellCar(c,o);
+    if(o){S.orders=S.orders.filter(x=>x.id!==o.id);while(S.orders.length<3)S.orders.push(newOrder())}
+    S.garage=S.garage.filter(x=>x.id!==c.id);ui.sheet=null;ui.confirm=null;
+    if(!S.retired&&S.cash>=GOAL)S.retired=true;
+    beep(760);toast(gname(c)+' sold for '+money(r.pay+r.bonus)+'.');
+  },
   next(){S.summary=null;S.tab='lot'},
   buy(d){buy(d.k)},
   jam(){if(S.cash>=JAM_COST&&S.jam<JAM_MAX){S.cash-=JAM_COST;S.jam++;beep(760)}},
@@ -632,13 +771,21 @@ document.addEventListener('click',e=>{
   afterAction();
 });
 $('#cam').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];e.target.value='';onPhoto(f)});
+document.addEventListener('change',e=>{
+  const c=gcar(),t=e.target;if(!c||(t.id!=='nick'&&t.id!=='plt'))return;
+  if(t.id==='nick')c.nick=clean(t.value).slice(0,18);else c.plate=plateClean(t.value);
+  t.value=t.id==='nick'?c.nick:c.plate;
+  const n=$('#gname');if(n)n.textContent=c.nick||full(c)+yy(c);
+  const pl=$('#gplate');if(pl)pl.textContent=c.plate?' · '+c.plate:'';
+  save();renderBays();
+});
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape'||!ui.sheet)return;
   stopBypass();ui.sheet=null;afterAction();
 });
 
 /* ---------- Rendering ---------- */
-function render(){renderHud();renderTabs();renderLot();renderOrders();renderGarage();renderLog();renderSheet()}
+function render(){renderHud();renderTabs();renderLot();renderOrders();renderBays();renderShop();renderLog();renderSheet()}
 function renderHud(){
   $('#hud').innerHTML=`<div class="night"><span>Night</span><b>${String(S.night).padStart(2,'0')}</b></div>
   <div><span>Cash</span><b>${money(S.cash)}</b></div>
@@ -648,7 +795,7 @@ function renderHud(){
 function lotMatches(){return S.lot.filter(c=>c&&c.scanned&&c.state==='parked'&&bestOrder(c)).length}
 function renderTabs(){
   const n=lotMatches();
-  $('#tabs').innerHTML=[['lot','Lot'],['orders','Orders'],['garage','Garage'],['logbook','Logbook']].map(([t,l])=>
+  $('#tabs').innerHTML=[['lot','Lot'],['orders','Orders'],['garage','Garage'],['shop','Shop'],['logbook','Log']].map(([t,l])=>
     `<button class="${S.tab===t?'on':''}" data-act="tab" data-t="${t}" ${S.tab===t?'aria-current="page"':''}>${l}${t==='orders'&&n?` <em>${n}</em>`:''}</button>`).join('');
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='view-'+S.tab));
 }
@@ -688,15 +835,28 @@ function renderOrders(){
     const tag=BUYERS.find(b=>b[0]===o.buyer)[1];
     const hand=S.carried.some(c=>matches(c,o));
     const at=S.lot.map((c,i)=>c&&c.scanned&&c.state==='parked'&&matches(c,o)?stallName(i):null).filter(Boolean);
-    const live=hand?'In hand. Pays out when you call it a night.':at.length?'On the lot tonight: stall '+at.join(', '):'';
+    const own=S.garage.find(c=>matches(c,o));
+    const live=hand?'In hand. Pays out when you call it a night.':at.length?'On the lot tonight: stall '+at.join(', '):own?'In your garage: '+gname(own)+'. Sell it from the Garage tab.':'';
     return `<article class="card"><h3>${o.buyer} wants ${wantText(o)}</h3>
     <p class="meta">${o.buyer}, ${tag}. ${o.minCond?'Condition '+o.minCond+'% or better.':'Any condition.'}</p>
     <p class="meta"><b class="amber">${o.mult.toFixed(2)}x fence</b> · ${o.nights} night${o.nights>1?'s':''} left</p>
     ${live?`<p class="live">${live}</p>`:''}</article>`;
   }).join('');
 }
-function renderGarage(){
-  let h=`<h2 class="vh">Garage</h2><p class="sub">${money(S.cash)} on hand. Retirement fund: ${money(Math.min(S.cash,GOAL))} of ${money(GOAL)}.</p>`;
+function renderBays(){
+  const total=S.garage.reduce((t,c)=>t+worth(c),0),cap=bays(),next=BAY_COST[S.bays||0];
+  let h=`<h2 class="vh">Garage</h2><p class="sub">${S.garage.length} of ${cap} bays used${S.garage.length?', worth '+money(total)+' at fence prices':''}. To keep a car, take it and choose Keep when you call it a night.</p><div class="bays">`;
+  S.garage.forEach(c=>{
+    const n=info(c),o=bestOrder(c);
+    h+=`<button class="bay" data-act="gopen" data-id="${c.id}" aria-label="${gname(c)}, open to customize or sell">${carSVG(n.shape,hexOk(c.hex)||'#646a78',c.mods)}<b>${gname(c)}</b><span>${n.cls} · ${c.cond}% · ${money(worth(c))}</span>${c.hot?'<span class="bad">Live tracker</span>':''}${o?`<span class="live">${o.buyer} wants it</span>`:''}</button>`;
+  });
+  for(let i=S.garage.length;i<cap;i++)h+=`<div class="bay empty">Empty bay</div>`;
+  h+=`</div>`;
+  if(next)h+=`<article class="card split"><div><h3>More bays</h3><p class="meta">Room for ${BAYS[(S.bays||0)+1]} cars, up from ${cap}.</p></div><button class="btn" data-act="bay" ${S.cash<next?'disabled':''}>${money(next)}</button></article>`;
+  $('#bays').innerHTML=h;
+}
+function renderShop(){
+  let h=`<h2 class="vh">Shop</h2><p class="sub">${money(S.cash)} on hand. Retirement fund: ${money(Math.min(S.cash,GOAL))} of ${money(GOAL)}.</p>`;
   SHOP.forEach(it=>{
     const lvl=S.up[it.k],lv=it.lv[lvl];
     h+=`<article class="card split"><div><h3>${it.name} <span class="pips">${'●'.repeat(lvl)}<i>${'●'.repeat(it.lv.length-lvl)}</i></span></h3>
@@ -711,10 +871,11 @@ function renderGarage(){
   <p class="meta">On the street, each photo of a real car parks it in a stall. Only what the car is comes from the photo. Lock tier, tracker and value are rolled by the game.</p>
   <p class="meta">You get 60 minutes. A scan costs ${scanCost()} and each lock stop costs 3. Run the clock out and the attendant spots you: +8 heat.</p>
   <p class="meta">Missing a lock adds heat. Three misses trips the alarm. Heat cools every night and the run ends at 100.</p>
-  <p class="meta">First delivery of each model pays a 10% logbook bonus.</p></article>`;
+  <p class="meta">First delivery of each model pays a 10% logbook bonus.</p>
+  <p class="meta">Your garage and logbook carry over between runs. A kept car with a live tracker adds 6 heat a night until you strip it.</p></article>`;
   h+=`<div class="row"><button class="btn quiet" data-act="sound" aria-pressed="${S.sound}">Sound: ${S.sound?'on':'off'}</button><button class="btn quiet" data-act="restart">Start a new run</button></div>
   <p class="sub">Best run: ${money(Math.max(S.best.cash,S.cash))}, night ${Math.max(S.best.night,S.night)}. The logbook carries over between runs.</p>`;
-  $('#garage').innerHTML=h;
+  $('#shop').innerHTML=h;
 }
 function renderLog(){
   const done=MODELS.filter(m=>S.log[m.id]&&S.log[m.id].d).length;
@@ -723,7 +884,7 @@ function renderLog(){
     const l=S.log[k],t=safeThumb(l.thumb),sh=SHAPES.includes(l.shape)?l.shape:'sedan',hx=/^#[0-9a-f]{6}$/i.test(l.hex||'')?l.hex:'#8a8497';
     return `<div class="cell${l.d?' done':''}">${t?`<img src="${t}" alt="">`:carSVG(sh,hx)}<b>${clean(l.label)}</b><span>${l.d?'Delivered '+l.d:'Scanned '+l.s}</span></div>`;
   }).join('')+'</div>':'';
-  $('#logbook').innerHTML=`<h2 class="vh">Logbook</h2><p class="sub">Every real car you scan lands here. Deliver one to stamp it.</p>${street}<h3 class="lh">Practice lot: ${done} of ${MODELS.length} delivered</h3><div class="log">`+
+  $('#logbook').innerHTML=`<h2 class="vh">Logbook</h2><p class="sub">Every real car you scan lands here. Deliver or keep one to stamp it.</p>${street}<h3 class="lh">Practice lot: ${done} of ${MODELS.length} delivered</h3><div class="log">`+
   MODELS.map(m=>{
     const l=S.log[m.id];
     if(!l)return `<div class="cell unseen">${carSVG(m.shape,'#888')}<b>Not seen yet</b><span>${m.cls}</span></div>`;
@@ -767,21 +928,57 @@ function bypassHTML(){
 }
 function summaryHTML(){
   const s=S.summary;
-  let rows=s.lines.map(l=>`<div><p>${l.car}${l.hot?' <span class="bad">(hot)</span>':''}<span>${l.to}${l.bonus?' · first delivery +'+money(l.bonus):''}</span></p><b>${money(l.pay+l.bonus)}</b></div>`).join('');
+  let rows=s.lines.map(l=>`<div><p>${l.car}${l.hot?' <span class="bad">(hot)</span>':''}<span>${l.to}${l.bonus?' · first delivery +'+money(l.bonus):''}</span></p><b>${l.kept?'Kept':money(l.pay+l.bonus)}</b></div>`).join('');
   if(!rows)rows=`<div><p>${s.laylow?'You stayed in and kept the blinds shut.':'No cars moved tonight.'}</p><b>${money(0)}</b></div>`;
-  return `<h2><small>NIGHT ${s.night} ${s.laylow?'OFF':'WRAPPED'}</small>${s.total?money(s.total)+' in the bag':s.laylow?'Quiet night':'Empty-handed'}</h2>
+  return `<h2><small>NIGHT ${s.night} ${s.laylow?'OFF':'WRAPPED'}</small>${s.total?money(s.total)+' in the bag':s.kept?'Straight to the garage':s.laylow?'Quiet night':'Empty-handed'}</h2>
   <div class="rc">${rows}<div class="tot"><span style="color:inherit;font-size:inherit">Cash now</span><span style="color:inherit;font-size:inherit">${money(S.cash)}</span></div></div>
   ${s.forced?'<p class="note bad">The attendant came back while you were still on the lot. +8 heat.</p>':''}
-  <p class="note">Heat ${s.before} → ${s.after}.${s.expired?' '+s.expired+' order'+(s.expired>1?'s':'')+' ran out and '+(s.expired>1?'were':'was')+' replaced.':''}</p>
+  <p class="note">Heat ${s.before} → ${s.after}.${s.live?' Live trackers in your garage added '+6*s.live+'.':''}${s.expired?' '+s.expired+' order'+(s.expired>1?'s':'')+' ran out and '+(s.expired>1?'were':'was')+' replaced.':''}</p>
   ${s.retired?`<p class="note"><b>${money(GOAL)} banked.</b> You could retire tonight. The lot will still be there tomorrow.</p>`:''}
   <button class="btn go" data-act="next" data-focus>Start night ${S.night}</button>`;
 }
 function bustedHTML(){
   return `<h2><small>RUN OVER · NIGHT ${S.night}</small>Heat hit 100</h2>
-  <p>Blue lights at both exits. The scanner goes in the storm drain and the cars you were holding go back to their owners.</p>
+  <p>Blue lights at both exits. The scanner goes in the storm drain and the cars you were holding go back to their owners. The garage is in another name, so it stays yours.</p>
   <div class="rc"><div><p>Cash banked</p><b>${money(S.cash)}</b></div><div><p>Cars taken</p><b>${S.stats.taken}</b></div><div><p>Cars delivered</p><b>${S.stats.delivered}</b></div>
   <div><p>Best run so far</p><b>${money(S.best.cash)}</b></div></div>
   <button class="btn go" data-act="restart" data-focus>Start a new run</button>`;
+}
+function haulHTML(){
+  const plan=planHaul(),free=bays()-S.garage.length;
+  const rows=S.carried.map((c,i)=>{
+    const p=plan[i];
+    return `<div class="pick"><p>${full(c)}${yy(c)}${c.hot?' <span class="bad">(hot)</span>':''}<span>${p.keep?'Goes to your garage':(p.o?p.o.buyer:'Salvage yard')+' pays '+money(p.pay)}</span></p>
+    <button class="btn keepbtn${p.keep?' on':''}" data-act="keep" data-i="${i}" aria-pressed="${!!p.keep}">${p.keep?'Keeping':'Keep it'}</button></div>`;
+  }).join('');
+  return `<h2><small>NIGHT ${S.night} · ${S.carried.length} CAR${S.carried.length>1?'S':''} IN HAND</small>Sell or keep?</h2>
+  <p class="sub">${free>0?free+' empty bay'+(free>1?'s':'')+' in your garage.':'Your garage is full. Sell a car or add bays to keep more.'}</p>
+  <div class="rc">${rows}</div>
+  <div class="row"><button class="btn go" data-act="confirmnight" data-focus>End the night</button><button class="btn quiet" data-act="close">Back to the lot</button></div>`;
+}
+function garHTML(c){
+  const n=info(c),i=S.garage.indexOf(c),o=bestOrder(c),shot=safeThumb(c.thumb),mv=modValue(c),sure=ui.confirm===c.id;
+  const v100=c.value/(.45+.55*c.cond/100),fix=Math.max(50,r10((v100-c.value)*.6)),price=o?payout(c,o):scrap(c);
+  const sw=(act,cur)=>`<div class="sw">`+SWATCH.map((w,k)=>`<button class="swb${cur===w[1]?' on':''}" data-act="${act}" data-v="${k}" style="background:${w[1]}" aria-label="${w[0]}" title="${w[0]}" aria-pressed="${cur===w[1]}"></button>`).join('')+`</div>`;
+  let h=`<div class="stage"><div class="headrow"><h2><small>BAY ${i+1} · ${n.cls.toUpperCase()}<span id="gplate">${c.plate?' · '+plateClean(c.plate):''}</span></small><span id="gname">${clean(c.nick)||full(c)+yy(c)}</span></h2>${shot?`<img class="shot sm" src="${shot}" alt="Your photo of this car">`:''}</div>
+  <div class="preview">${carSVG(n.shape,hexOk(c.hex)||'#646a78',c.mods)}</div></div>
+  <dl class="read">
+    <dt>Car</dt><dd>${full(c)}${yy(c)}</dd>
+    <dt>Condition</dt><dd><b>${c.cond}%</b> ${band(c.cond)}<span class="cbar"><i style="width:${c.cond}%"></i></span></dd>
+    <dt>Fence value</dt><dd><b>${money(worth(c))}</b>${mv?` <span class="sub">with ${money(mv)} of mods</span>`:''}</dd>
+    <dt>Status</dt><dd>${c.hot?'<span class="bad">Live tracker, +6 heat a night</span>':'<span class="good">Clean</span>'}</dd>
+  </dl>`;
+  if(o)h+=`<p class="note"><b>${o.buyer} wants this.</b> Pays ${money(price)} as it stands.</p>`;
+  h+=`<div class="row"><input class="field" id="nick" maxlength="18" placeholder="Nickname" aria-label="Nickname" autocomplete="off" value="${clean(c.nick)}"><input class="field" id="plt" maxlength="8" placeholder="Plate text" aria-label="Plate text" autocomplete="off" value="${plateClean(c.plate)}"></div>`;
+  h+=`<h3 class="lh">Paint: ${clean(c.pname)} · ${money(PAINT_COST)} a respray</h3>`+sw('paint',c.hex);
+  MODS.forEach(m=>{
+    h+=`<h3 class="lh">${m.name}</h3><div class="opts">`+m.opts.map(p=>{const on=c.mods[m.k]===p[0];
+      return `<button class="chip${on?' on':''}" data-act="mod" data-k="${m.k}" data-v="${p[0]}" aria-pressed="${on}">${p[1]}${p[2]&&!on?`<small>${money(p[2])}</small>`:''}</button>`}).join('')+`</div>`;
+    if(m.k==='livery')h+=`<h3 class="lh">Accent color for livery and wing · free</h3>`+sw('accent',c.mods.accent);
+  });
+  if(c.cond<100||c.hot)h+=`<div class="row">${c.cond<100?`<button class="btn" data-act="restore" ${S.cash<fix?'disabled':''}>Restore bodywork<small>${money(fix)} · back to 100%</small></button>`:''}${c.hot?`<button class="btn" data-act="strip" ${S.cash<STRIP_COST?'disabled':''}>Strip the tracker<small>${money(STRIP_COST)}</small></button>`:''}</div>`;
+  h+=`<div class="row"><button class="btn${sure?' go':''}" data-act="gsell">${sure?'Tap again to sell':'Sell it'}<small>${o?o.buyer:'Salvage yard'} pays ${money(price)}</small></button><button class="btn quiet" data-act="close" data-focus>Back to the garage</button></div>`;
+  return h;
 }
 function manualHTML(){
   const t=pending?safeThumb(pending.thumb):'';
@@ -800,9 +997,15 @@ function renderSheet(){
   else if(ui.sheet&&ui.sheet.type==='read'&&S.lot[ui.sheet.i]){h=readHTML(ui.sheet.i);key='read'+ui.sheet.i}
   else if(ui.sheet&&ui.sheet.type==='bypass'&&B){h=bypassHTML();key='bypass'}
   else if(ui.sheet&&ui.sheet.type==='manual'&&pending){h=manualHTML();key='manual'}
-  if(h&&!(key==='manual'&&lastSheet==='manual'))el.innerHTML=h;
+  else if(ui.sheet&&ui.sheet.type==='haul'&&S.carried.length){h=haulHTML();key='haul'}
+  else if(gcar()){h=garHTML(gcar());key='gar'+ui.sheet.id}
+  const a=document.activeElement,same=key===lastSheet;let sig='';
+  if(same&&a&&el.contains(a))sig=a.id?'#'+a.id:a.dataset.act?Object.keys(a.dataset).map(k=>`[data-${k}="${a.dataset[k]}"]`).join(''):'';
+  if(h&&!(key==='manual'&&same))el.innerHTML=h;
+  if(h&&!same)el.scrollTop=0;
   el.classList.toggle('open',!!h);$('#backdrop').classList.toggle('open',!!h);
-  if(h&&(key!==lastSheet||key==='bypass')){const f=el.querySelector('[data-focus]:not(:disabled)');if(f)f.focus({preventScroll:true})}
+  if(h&&(!same||key==='bypass')){const f=el.querySelector('[data-focus]:not(:disabled)');if(f)f.focus({preventScroll:true})}
+  else if(h&&sig){const f=el.querySelector(sig);if(f)f.focus({preventScroll:true})}
   lastSheet=key;
 }
 
@@ -817,6 +1020,7 @@ function start(data){
   if(!d){try{const raw=localStorage.getItem(KEY);if(raw){const p=JSON.parse(raw);if(ok(p))d=p}}catch(e){}}
   S=d||fresh();
   if(S.v===1){S.v=2;S.mode='lot'}
+  S.garage=S.garage||[];S.bays=S.bays||0;
   if(!S.orders||!S.lot||!S.up)S=fresh();
   boot();
 }
