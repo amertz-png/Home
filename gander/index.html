@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gander night shift</title>
+<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. You work a parking lot at night: scan fictional parked cars to read their security level, tracker, condition and fence value, pop the locks in a timing mini-game, and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. A car-scanner heist management game with upgrades and a logbook to complete.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Big+Shoulders+Display:wght@700;900&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one phone-shaped app on a night lot. Sodium lamp amber is the only loud color; the lot paint and the readouts stay chalk. */
+:root{
+  --asphalt:#15131d;
+  --asphalt-2:#1e1b29;
+  --asphalt-3:#292537;
+  --line:#3d374d;
+  --chalk:#efe9da;
+  --dim:#a8a1b8;
+  --sodium:#ffb02e;
+  --tail:#ff4b3a;
+  --clear:#62d6c3;
+  --font-display:"Big Shoulders Display","Arial Narrow",Impact,sans-serif;
+  --font-body:"Barlow","Helvetica Neue",Arial,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:
+    radial-gradient(60% 50% at 12% 0%,rgba(255,176,46,.13),transparent 70%),
+    radial-gradient(50% 45% at 100% 100%,rgba(255,176,46,.07),transparent 70%),
+    var(--asphalt);
+  color:var(--chalk);font-family:var(--font-body);font-size:15px;line-height:1.4;
+  display:flex;justify-content:center;align-items:stretch;gap:56px;
+  font-variant-numeric:tabular-nums;
+}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--sodium);outline-offset:2px}
+h1,h2,h3,p{margin:0}
+
+/* Desktop pitch beside the phone */
+.pitch{display:none;max-width:340px;flex-direction:column;justify-content:center;gap:18px;padding-left:16px}
+.pitch h1{font-family:var(--font-display);font-weight:900;font-size:124px;line-height:.82;letter-spacing:-.01em;color:var(--sodium);text-transform:uppercase}
+.pitch .tag{font-family:var(--font-display);font-weight:700;font-size:28px;line-height:1.05;text-transform:uppercase;text-wrap:balance}
+.pitch ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;color:var(--dim);border-top:2px dashed var(--line);padding-top:18px}
+.pitch li b{color:var(--chalk);font-weight:600}
+
+.phone{width:100%;max-width:430px;height:100%;display:flex;flex-direction:column;position:relative;overflow:hidden;background:var(--asphalt-2)}
+@media(min-width:900px){
+  body{align-items:center;padding:0 16px}
+  .pitch{display:flex}
+  .phone{height:min(860px,calc(100% - 32px));border:1px solid var(--line);border-radius:26px;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+}
+
+/* HUD */
+.hud{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px 16px;padding:14px 16px 10px;border-bottom:1px solid var(--line);align-items:end}
+.hud span{display:block;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.hud b{font-family:var(--font-display);font-weight:900;font-size:26px;line-height:1}
+.hud .night b{font-size:44px;color:var(--sodium)}
+.hud .low{color:var(--tail)}
+.heat{grid-column:1/-1;display:flex;align-items:center;gap:10px}
+.heat .bar{flex:1;height:8px;background:var(--asphalt);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.heat .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--sodium),var(--tail));transition:width .3s}
+.heat b{font-size:18px;min-width:2.4ch;text-align:right}
+
+/* Views */
+.view{flex:1;min-height:0;overflow-y:auto;display:none;flex-direction:column}
+.view.on{display:flex}
+.pad{padding:14px 16px 20px;display:flex;flex-direction:column;gap:12px}
+.vh{font-family:var(--font-display);font-weight:900;font-size:30px;line-height:1;text-transform:uppercase}
+.sub{color:var(--dim);font-size:14px}
+
+/* Lot */
+.hint{margin:10px 16px 0;padding:8px 12px;border-left:3px solid var(--sodium);background:var(--asphalt-3);font-size:14px}
+.lot{flex:1;min-height:340px;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr);row-gap:16px;padding:12px 16px}
+.stall{position:relative;border:0;border-left:2px solid rgba(239,233,218,.26);background:none;padding:16px 2px 18px;display:flex;flex-direction:column;align-items:center;min-width:0;min-height:0}
+.stall:nth-child(4n){border-right:2px solid rgba(239,233,218,.26)}
+button.stall:hover{background:rgba(255,176,46,.06)}
+.stall .num{position:absolute;top:1px;left:5px;font-family:var(--font-display);font-weight:700;font-size:13px;color:rgba(239,233,218,.45)}
+.stall .mark{position:absolute;top:1px;right:5px;font-size:11px;font-weight:600;letter-spacing:.04em}
+.mark.want{color:var(--sodium)}
+.mark.trk{color:var(--tail)}
+.stall .car{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;width:100%}
+.stall .car svg{height:100%;max-height:118px;width:auto;max-width:100%}
+.stall.flip .car svg{transform:rotate(180deg)}
+.stall.unscanned .car{filter:saturate(.35) brightness(.7)}
+.stall .tag{position:absolute;bottom:1px;left:0;right:0;text-align:center;font-size:11px;line-height:1.2;color:var(--dim);overflow-wrap:anywhere}
+.stall.scanned .tag{color:var(--chalk)}
+.stall.gone .tag,.stall.locked .tag{color:var(--tail);font-weight:600;letter-spacing:.06em}
+.stall.gone .car{opacity:.0}
+.stall.locked .car{filter:brightness(.6)}
+.stall.scanning{background:rgba(255,176,46,.08);outline:1px dashed var(--sodium);outline-offset:-3px}
+.stall.scanning::after{content:"";position:absolute;left:8%;right:8%;top:12%;height:2px;background:var(--sodium);box-shadow:0 0 14px 3px rgba(255,176,46,.7);animation:sweep .7s ease-in-out forwards}
+@keyframes sweep{to{top:86%}}
+
+.tray{display:flex;gap:10px;align-items:center;padding:10px 16px;border-top:1px solid var(--line);background:var(--asphalt)}
+.slots{flex:1;display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.slot{font-size:12px;padding:4px 8px;border:1px dashed var(--line);border-radius:4px;color:var(--dim)}
+.slot.full{border-style:solid;border-color:var(--chalk);color:var(--chalk)}
+.slot.hot{border-color:var(--tail);color:var(--tail)}
+
+/* Buttons */
+.btn{border:1px solid var(--chalk);background:none;border-radius:6px;padding:10px 14px;font-weight:600;text-align:center}
+.btn:hover{background:rgba(239,233,218,.08)}
+.btn.go{background:var(--sodium);border-color:var(--sodium);color:#1a1300}
+.btn.go:hover{background:#ffc04f}
+.btn.quiet{border-color:var(--line);color:var(--dim);font-weight:500}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn small{display:block;font-weight:500;font-size:12px;opacity:.8}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row .btn{flex:1}
+
+/* Tabs */
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--asphalt)}
+.tabs button{border:0;background:none;padding:13px 4px 14px;font-family:var(--font-display);font-weight:700;font-size:17px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);border-top:3px solid transparent}
+.tabs button.on{color:var(--chalk);border-top-color:var(--sodium)}
+.tabs em{font-style:normal;color:var(--sodium)}
+
+/* Cards */
+.card{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--asphalt-3);display:flex;flex-direction:column;gap:6px}
+.card h3{font-size:16px;font-weight:600}
+.card .meta{color:var(--dim);font-size:13.5px}
+.card .live{color:var(--sodium);font-size:13.5px;font-weight:600}
+.card.split{flex-direction:row;align-items:center;gap:12px}
+.card.split>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.pips{letter-spacing:2px;color:var(--sodium)}
+.pips i{font-style:normal;color:var(--line)}
+
+/* Logbook */
+.log{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.cell{border:1px solid var(--line);border-radius:8px;padding:8px 6px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}
+.cell svg{height:54px;width:auto}
+.cell b{font-size:12.5px;font-weight:600;line-height:1.15}
+.cell span{font-size:11.5px;color:var(--dim)}
+.cell.unseen svg{filter:brightness(0) invert(.22)}
+.cell.done{border-color:var(--sodium)}
+.cell.done span{color:var(--sodium)}
+
+/* Sheet */
+.backdrop{position:absolute;inset:0;background:rgba(10,8,16,.62);opacity:0;visibility:hidden;transition:opacity .2s}
+.backdrop.open{opacity:1;visibility:visible}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:90%;overflow-y:auto;background:var(--asphalt-2);border-top:3px solid var(--sodium);padding:16px 16px 20px;display:flex;flex-direction:column;gap:12px;transform:translateY(102%);visibility:hidden;transition:transform .22s ease-out,visibility .22s}
+.sheet.open{transform:none;visibility:visible}
+.sheet h2{font-family:var(--font-display);font-weight:900;font-size:34px;line-height:.95;text-transform:uppercase;text-wrap:balance}
+.sheet h2 small{display:block;font-family:var(--font-body);font-weight:500;font-size:13px;letter-spacing:.08em;color:var(--dim);margin-bottom:4px}
+.read{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;align-items:baseline;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0}
+.read dt{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.read dd{margin:0;font-weight:500}
+.read dd b{font-family:var(--font-display);font-weight:900;font-size:22px}
+.good{color:var(--clear)}
+.bad{color:var(--tail)}
+.amber{color:var(--sodium)}
+.note{font-size:14px;padding:8px 12px;border-left:3px solid var(--sodium);background:var(--asphalt-3)}
+.note.bad{border-color:var(--tail);color:var(--chalk)}
+.cbar{display:inline-block;vertical-align:middle;width:90px;height:6px;background:var(--asphalt);border:1px solid var(--line);border-radius:3px;overflow:hidden;margin-left:8px}
+.cbar i{display:block;height:100%;background:var(--clear)}
+
+/* Bypass */
+.track{position:relative;height:54px;background:var(--asphalt);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.zone{position:absolute;top:0;bottom:0;background:rgba(98,214,195,.28);border-left:2px solid var(--clear);border-right:2px solid var(--clear)}
+.needle{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:var(--sodium);box-shadow:0 0 12px 2px rgba(255,176,46,.7)}
+.locks{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--dim)}
+.locks i{width:14px;height:14px;border-radius:50%;border:2px solid var(--chalk);display:inline-block}
+.locks i.on{background:var(--clear);border-color:var(--clear)}
+.locks .x{margin-left:auto;color:var(--tail);font-weight:600}
+.pop{font-family:var(--font-display);font-weight:900;font-size:28px;text-transform:uppercase;padding:14px}
+
+/* Receipts */
+.rc{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0}
+.rc div{display:flex;justify-content:space-between;gap:12px}
+.rc span{color:var(--dim);font-size:13px;display:block}
+.rc .tot{font-family:var(--font-display);font-weight:900;font-size:24px;border-top:1px dashed var(--line);padding-top:8px}
+
+.toast{position:absolute;left:16px;right:16px;top:12px;padding:10px 12px;background:var(--chalk);color:#191622;border-radius:6px;font-weight:500;font-size:14px;transform:translateY(calc(-100% - 24px));transition:transform .2s;z-index:5;pointer-events:none}
+.toast.on{transform:none}
+
+@media(prefers-reduced-motion:reduce){
+  .stall.scanning::after{animation:none;top:50%}
+  .sheet,.backdrop,.toast,.heat .bar i{transition:none}
+}
+</style>
+</head>
+<body>
+
+<aside class="pitch">
+  <h1>Gander</h1>
+  <p class="tag">Take a look before you take the car.</p>
+  <ol>
+    <li><b>Scan.</b> Every parked car hides a lock tier, maybe a tracker, a condition and a fence value.</li>
+    <li><b>Pop.</b> Stop the needle in the green to beat each lock. Miss three times and the alarm goes.</li>
+    <li><b>Deliver.</b> Buyers pay well over fence for what is on their list. Everything else goes to salvage.</li>
+    <li><b>Stay cool.</b> Heat at 100 ends the run.</li>
+  </ol>
+</aside>
+
+<div class="phone" id="phone">
+  <header class="hud" id="hud"></header>
+
+  <section class="view" id="view-lot">
+    <div id="hint"></div>
+    <div class="lot" id="lot"></div>
+    <div class="tray" id="tray"></div>
+  </section>
+  <section class="view" id="view-orders"><div class="pad" id="orders"></div></section>
+  <section class="view" id="view-garage"><div class="pad" id="garage"></div></section>
+  <section class="view" id="view-logbook"><div class="pad" id="logbook"></div></section>
+
+  <nav class="tabs" id="tabs"></nav>
+
+  <div class="backdrop" id="backdrop" data-act="backdrop"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Details"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+'use strict';
+/* ---------- Data: every make, model and buyer here is invented ---------- */
+const CLS={
+  Economy:{w:10,sec:[1,2],trk:.05,g:0},
+  Sedan:{w:9,sec:[1,3],trk:.12,g:0},
+  Van:{w:6,sec:[1,3],trk:.25,g:0},
+  Utility:{w:7,sec:[2,3],trk:.2,g:.02},
+  Tuner:{w:4,sec:[2,4],trk:.2,g:.08},
+  Sport:{w:2.5,sec:[3,4],trk:.4,g:.12,bait:true},
+  Luxury:{w:1.8,sec:[3,5],trk:.55,g:.14,bait:true},
+  Classic:{w:1,sec:[1,2],trk:.15,g:.12},
+  Exotic:{w:.5,sec:[4,5],trk:.75,g:.2,bait:true}
+};
+const MODELS=[
+  ['pico','Mirasol','Pico','Economy',320,'hatch'],
+  ['linnet','Mirasol','Linnet','Economy',420,'sedan'],
+  ['wren','Mirasol','Wren','Economy',520,'hatch'],
+  ['alder','Dunmore','Alder','Sedan',780,'sedan'],
+  ['thane','Dunmore','Thane','Sedan',980,'suv'],
+  ['provost','Dunmore','Provost','Sedan',1150,'sedan'],
+  ['tote','Corvane','Tote','Van',900,'van'],
+  ['longhaul','Corvane','Longhaul','Van',1400,'van'],
+  ['ox','Halvard','Ox','Utility',1250,'truck'],
+  ['dray','Halvard','Dray','Utility',1700,'truck'],
+  ['ridgeback','Halvard','Ridgeback','Utility',2100,'suv'],
+  ['kite','Okabe','Kite','Tuner',1900,'hatch'],
+  ['sumi','Okabe','Sumi','Tuner',2500,'coupe'],
+  ['kiri','Okabe','Kiri RS','Tuner',3200,'coupe'],
+  ['foil','Quillon','Foil','Sport',3800,'coupe'],
+  ['parry','Quillon','Parry','Sport',4900,'coupe'],
+  ['estoc','Quillon','Estoc','Sport',6000,'coupe'],
+  ['vesper','Sabline','Vesper','Luxury',5800,'sedan'],
+  ['aubade','Sabline','Aubade','Luxury',7400,'suv'],
+  ['nocturne','Sabline','Nocturne','Luxury',9000,'sedan'],
+  ['sundial','Bellwether','Sundial','Classic',4500,'classic'],
+  ['palomar','Bellwether','Palomar','Classic',8500,'classic'],
+  ['meltemi','Ferrant','Meltemi','Exotic',13500,'coupe'],
+  ['tifone','Ferrant','Tifone','Exotic',21000,'coupe']
+].map(a=>({id:a[0],make:a[1],name:a[2],cls:a[3],base:a[4],shape:a[5]}));
+const M=Object.fromEntries(MODELS.map(m=>[m.id,m]));
+const SEC=['','Door locks only','Steering lock','Immobiliser','Alarm and immobiliser','Biometric start'];
+const STOPS=[1,1,2,2,3];
+const PAINTS=[['Bone white','#e6dfcd'],['Signal red','#c43a30'],['Harbor blue','#2f62a3'],['Lamp gold','#d39a2e'],['Sea glass','#5fa596'],['Gunmetal','#646a78'],['Plum','#75457a'],['Soot black','#34323e'],['Rust orange','#b55a2c'],['Pool teal','#2c8c93']];
+const BUYERS=[['Dez','ships out of Pier 9'],['Lucho','runs a body shop'],['Auntie Bex','collector, pays cash'],['The Twins','export, no questions'],['Marguerite','film-car broker'],["Cap'n Roy",'island ferries']];
+const SHOP=[
+  {k:'scan',name:'Scanner firmware',lv:[{n:'Deep read',c:1200,d:'Exact condition and value, tracker readings you can trust. Scans drop to 3 min.'},{n:'Full spectrum',c:4500,d:'Calls out bait cars. Scans drop to 2 min.'}]},
+  {k:'kit',name:'Lock kit',lv:[{n:'Shim set',c:900,d:'Wider green zone and a slower needle.'},{n:'Signal wand',c:3000,d:'Wider again, slower again.'},{n:'Master fob',c:8000,d:'The widest zone money buys.'}]},
+  {k:'drivers',name:'Drivers',lv:[{n:'Third driver',c:2000,d:'Move 3 cars a night.'},{n:'Fourth driver',c:6000,d:'Move 4 cars a night.'}]},
+  {k:'plates',name:'Burner plates',lv:[{n:'Plate printer',c:1500,d:'Heat cools by 22 a night, up from 14.'}]}
+];
+const JAM_COST=350,JAM_MAX=5,GOAL=100000,KEY='gander.save.v1';
+
+/* ---------- Helpers ---------- */
+const $=s=>document.querySelector(s);
+const R=(a,b)=>a+Math.random()*(b-a);
+const RI=(a,b)=>Math.floor(R(a,b+1));
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+const money=n=>'$'+Math.round(n).toLocaleString('en-US');
+const r10=n=>Math.round(n/10)*10;
+const stallName=i=>'ABC'[Math.floor(i/4)]+(i%4+1);
+const full=c=>M[c.m].make+' '+M[c.m].name;
+const band=n=>n>=85?'Mint':n>=70?'Clean':n>=50?'Fair':'Rough';
+
+function carSVG(shape,color){
+  const d={hatch:[30,58],sedan:[30,68],coupe:[31,66],suv:[34,70],truck:[34,76],van:[34,74],classic:[32,76]}[shape];
+  const w=d[0],h=d[1],x=(40-w)/2,y=(80-h)/2;
+  const wy=y+h*(shape==='van'?.1:(shape==='coupe'||shape==='classic')?.3:.24);
+  const ry=y+h*(shape==='truck'?.5:shape==='van'?.9:shape==='hatch'?.8:.72);
+  const g='#14121b';
+  let s=`<svg viewBox="0 0 40 80" aria-hidden="true"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${shape==='van'?5:8}" fill="${color}" stroke="rgba(239,233,218,.3)"/>`;
+  s+=`<polygon points="${x+3},${wy+7} ${x+5},${wy} ${x+w-5},${wy} ${x+w-3},${wy+7}" fill="${g}"/>`;
+  s+=`<rect x="${x+3}" y="${wy+7}" width="${w-6}" height="${Math.max(2,ry-wy-7)}" fill="rgba(255,255,255,.14)"/>`;
+  if(shape==='truck')s+=`<rect x="${x+3}" y="${ry+3}" width="${w-6}" height="${y+h-5-ry-3}" rx="2" fill="rgba(0,0,0,.4)"/>`;
+  else if(shape!=='van')s+=`<polygon points="${x+3},${ry} ${x+w-3},${ry} ${x+w-5},${ry+5} ${x+5},${ry+5}" fill="${g}"/>`;
+  if(shape==='classic')s+=`<rect x="19.4" y="${y+3}" width="1.2" height="${h*.22}" fill="rgba(255,255,255,.55)"/>`;
+  s+=`<rect x="${x+3}" y="${y+1.5}" width="6" height="2.5" rx="1" fill="#fff3c4"/><rect x="${x+w-9}" y="${y+1.5}" width="6" height="2.5" rx="1" fill="#fff3c4"/>`;
+  s+=`<rect x="${x+3}" y="${y+h-3.5}" width="6" height="2" rx="1" fill="#ff4b3a"/><rect x="${x+w-9}" y="${y+h-3.5}" width="6" height="2" rx="1" fill="#ff4b3a"/></svg>`;
+  return s;
+}
+
+/* ---------- State ---------- */
+let S,B=null,busy=false,toastT=0;
+const ui={sheet:null};
+function fresh(keep){
+  return {v:1,night:1,cash:500,heat:0,min:60,seq:1,up:{scan:0,kit:0,drivers:0,plates:0},jam:1,
+    orders:[],lot:[],carried:[],log:keep?keep.log:{},best:keep?keep.best:{cash:0,night:0},
+    tab:'lot',phase:'play',summary:null,sound:keep?keep.sound:true,retired:false,
+    stats:{taken:0,delivered:0,earned:0}};
+}
+const uid=()=>S.seq++;
+const slots=()=>2+S.up.drivers;
+const scanCost=()=>[4,3,2][S.up.scan];
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+
+function weightedModel(night){
+  const n=Math.min(night,20);let tot=0;
+  const ws=MODELS.map(m=>{const c=CLS[m.cls];const w=c.w*(1+n*c.g);tot+=w;return w});
+  let r=Math.random()*tot;
+  for(let i=0;i<ws.length;i++){r-=ws[i];if(r<=0)return MODELS[i]}
+  return MODELS[0];
+}
+function genCar(night,force){
+  const m=force?M[force]:weightedModel(night),c=CLS[m.cls];
+  const bait=!force&&night>=4&&!!c.bait&&Math.random()<.08;
+  const cond=bait?RI(94,100):Math.round(clamp(R(30,100)+(m.cls==='Luxury'||m.cls==='Exotic'?10:0),30,100));
+  const L=()=>'ABCDEFGHJKLMNPRSTVWXYZ'[RI(0,21)];
+  return {id:uid(),m:m.id,year:m.cls==='Classic'?RI(1964,1979):RI(2006,2026),cond,
+    sec:RI(c.sec[0],c.sec[1]),tracker:bait?false:Math.random()<c.trk,bait,paint:RI(0,PAINTS.length-1),
+    value:r10(m.base*(.45+.55*cond/100)*R(.92,1.08)),plate:RI(1,9)+L()+L()+' '+RI(100,999),
+    scanned:false,lvl:0,sig:false,state:'parked'};
+}
+function genLot(){
+  const lot=Array(12).fill(null),n=RI(9,11);
+  const idx=[...Array(12).keys()].sort(()=>Math.random()-.5).slice(0,n);
+  idx.forEach(i=>lot[i]=genCar(S.night));
+  if(S.orders.length&&Math.random()<.7){
+    const o=pick(S.orders);
+    const id=o.kind==='model'?o.target:pick(MODELS.filter(m=>m.cls===o.target)).id;
+    lot[idx[0]]=genCar(S.night,id);
+  }
+  return lot;
+}
+function newOrder(){
+  const used=new Set(S.orders.map(o=>o.buyer));
+  const buyer=pick(BUYERS.filter(b=>!used.has(b[0])))[0];
+  const kind=Math.random()<.45?'model':'cls';
+  const m=weightedModel(S.night+3);
+  let mult=kind==='model'?R(1.8,2.4):R(1.35,1.7);
+  const minCond=pick([0,0,50,60,75,85]);mult+=minCond/400;
+  return {id:uid(),buyer,kind,target:kind==='model'?m.id:m.cls,minCond,mult:Math.round(mult*100)/100,nights:RI(2,4)};
+}
+const matches=(c,o)=>(o.kind==='model'?c.m===o.target:M[c.m].cls===o.target)&&c.cond>=o.minCond;
+const payout=(c,o)=>r10(c.value*o.mult*(c.hot?.7:1));
+const scrap=c=>r10(c.value*.4*(c.hot?.7:1));
+function bestOrder(c,skip){
+  let b=null;
+  for(const o of S.orders){if(skip&&skip.has(o.id))continue;if(matches(c,o)&&(!b||o.mult>b.mult))b=o}
+  return b;
+}
+const wantText=o=>o.kind==='model'?M[o.target].make+' '+M[o.target].name:'any '+o.target;
+
+/* ---------- Game actions ---------- */
+function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),3000)}
+let AC;
+function beep(f,d){
+  if(!S.sound)return;
+  try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();
+    o.type='square';o.frequency.value=f;g.gain.value=.035;o.connect(g);g.connect(AC.destination);o.start();
+    g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+(d||.09));o.stop(AC.currentTime+(d||.09));}catch(e){}
+}
+function addHeat(n){
+  S.heat=clamp(S.heat+n,0,100);
+  if(S.heat>=100)bust();
+}
+function bust(){
+  stopBypass();ui.sheet=null;S.phase='busted';
+  S.best={cash:Math.max(S.best.cash,S.cash),night:Math.max(S.best.night,S.night)};
+}
+function afterAction(){
+  if(S.phase==='play'&&!S.summary&&S.min<=0){
+    stopBypass();ui.sheet=null;
+    toast('The attendant is back. You bolt.');
+    endNight({forced:true});
+  }
+  save();render();
+}
+function scan(i){
+  const c=S.lot[i];if(busy)return;
+  busy=true;S.min-=scanCost();
+  c.scanned=true;c.lvl=S.up.scan;
+  c.sig=c.lvl>=1?c.tracker:(Math.random()<.8?c.tracker:!c.tracker);
+  const l=S.log[c.m]||(S.log[c.m]={s:0,d:0});l.s++;
+  beep(620,.05);
+  const el=document.querySelector(`.stall[data-i="${i}"]`);if(el)el.classList.add('scanning');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  setTimeout(()=>{busy=false;beep(940,.07);ui.sheet={type:'read',i};afterAction()},reduce?150:720);
+}
+function startBypass(i){
+  const c=S.lot[i];
+  if(S.carried.length>=slots()){toast('No free driver. Call it a night or leave this one.');return}
+  const t=c.sec,k=S.up.kit;
+  B={i,stops:STOPS[t-1],done:0,miss:0,w:Math.min(46,[34,27,22,17,13][t-1]+k*5),
+    speed:[.55,.7,.85,1,1.2][t-1]*(1-k*.08),t0:performance.now(),c:50,raf:0};
+  newZone();ui.sheet={type:'bypass'};renderSheet();tick();
+}
+function newZone(){B.c=R(B.w/2+3,100-B.w/2-3)}
+function needlePos(){const f=((performance.now()-B.t0)/1000*B.speed)%2;return (f<1?f:2-f)*100}
+function tick(){
+  if(!B)return;
+  const n=$('#needle');if(n)n.style.left=needlePos()+'%';
+  B.raf=requestAnimationFrame(tick);
+}
+function stopBypass(){if(B){cancelAnimationFrame(B.raf);B=null}}
+function rollOdds(c){return clamp(.92-.16*c.sec+.12*S.up.kit,.1,.95)}
+function pop(){
+  if(!B)return;
+  const c=S.lot[B.i],p=needlePos();
+  S.min-=3;
+  if(Math.abs(p-B.c)<=B.w/2){
+    B.done++;beep(880);
+    if(B.done>=B.stops)takeCar(B.i);else newZone();
+  }else{
+    B.miss++;beep(170,.15);addHeat(5+2*c.sec);
+    if(S.phase==='play'&&B&&B.miss>=3)alarm(c);
+  }
+  afterAction();
+}
+function roll(){
+  if(!B)return;
+  const c=S.lot[B.i];
+  S.min-=B.stops*3;
+  if(Math.random()<rollOdds(c)){beep(880);takeCar(B.i)}else{beep(170,.15);alarm(c)}
+  afterAction();
+}
+function alarm(c){
+  stopBypass();ui.sheet=null;c.state='locked';
+  toast('Alarm. The '+M[c.m].name+' is locked down for the night.');
+  addHeat(15);
+}
+function takeCar(i){
+  const c=S.lot[i];stopBypass();ui.sheet=null;c.state='gone';
+  if(c.bait){toast('Bait car. Plainclothes everywhere. You leave it and run.');addHeat(45);return}
+  let msg=full(c)+' is rolling to the yard.';
+  if(c.tracker){
+    if(S.jam>0){S.jam--;c.jammed=true;msg+=' Jammer burned, tracker dark.'}
+    else{c.hot=true;msg+=' It has a live tracker and you have no jammer.'}
+  }
+  S.carried.push({m:c.m,year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
+  S.stats.taken++;
+  toast(msg);
+  addHeat(3+(c.hot?20:0));
+}
+function endNight(opt){
+  opt=opt||{};
+  const before=S.heat;
+  if(opt.forced){addHeat(8);if(S.phase==='busted')return}
+  const lines=[],used=new Set();let total=0;
+  S.carried.sort((a,b)=>b.value-a.value).forEach(c=>{
+    const o=bestOrder(c,used);let pay,to;
+    if(o){used.add(o.id);pay=payout(c,o);to=o.buyer+' (wish list, '+o.mult.toFixed(2)+'x)'}
+    else{pay=scrap(c);to='Salvage yard (40%)'}
+    const l=S.log[c.m]||(S.log[c.m]={s:0,d:0});
+    let bonus=0;if(!l.d){bonus=r10(pay*.1)}
+    l.d++;total+=pay+bonus;S.stats.delivered++;
+    lines.push({car:full(c)+" '"+String(c.year).slice(2),to,pay,bonus,hot:c.hot});
+  });
+  S.cash+=total;S.stats.earned+=total;
+  let expired=0;
+  S.orders=S.orders.filter(o=>{if(used.has(o.id))return false;o.nights--;if(o.nights<=0){expired++;return false}return true});
+  const cool=opt.laylow?35:(S.up.plates?22:14);
+  S.heat=clamp(S.heat-cool,0,100);
+  let retired=false;if(!S.retired&&S.cash>=GOAL){S.retired=true;retired=true}
+  S.summary={night:S.night,lines,total,expired,before,after:S.heat,forced:!!opt.forced,laylow:!!opt.laylow,retired};
+  S.carried=[];S.night++;S.min=60;
+  while(S.orders.length<3)S.orders.push(newOrder());
+  S.lot=genLot();
+}
+function buy(k){
+  const it=SHOP.find(s=>s.k===k),lv=it.lv[S.up[k]];
+  if(!lv||S.cash<lv.c)return;
+  S.cash-=lv.c;S.up[k]++;beep(760);toast(lv.n+' installed.');
+}
+
+const ACT={
+  tab(d){S.tab=d.t},
+  car(d){
+    const i=+d.i,c=S.lot[i];
+    if(c.state==='gone')return;
+    if(!c.scanned)return scan(i),'skip';
+    ui.sheet={type:'read',i};
+  },
+  take(d){startBypass(+d.i);return 'skip'},
+  pop(){pop();return 'skip'},
+  roll(){roll();return 'skip'},
+  walk(){stopBypass();ui.sheet=null},
+  close(){ui.sheet=null},
+  backdrop(){if(ui.sheet&&ui.sheet.type==='read')ui.sheet=null},
+  endnight(){endNight()},
+  next(){S.summary=null;S.tab='lot'},
+  buy(d){buy(d.k)},
+  jam(){if(S.cash>=JAM_COST&&S.jam<JAM_MAX){S.cash-=JAM_COST;S.jam++;beep(760)}},
+  laylow(){if(!S.carried.length)endNight({laylow:true})},
+  sound(){S.sound=!S.sound},
+  restart(){stopBypass();ui.sheet=null;S=fresh(S);boot()}
+};
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-act]');
+  if(!el||el.disabled||busy)return;
+  if(ACT[el.dataset.act](el.dataset)==='skip')return;
+  afterAction();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||!ui.sheet)return;
+  stopBypass();ui.sheet=null;afterAction();
+});
+
+/* ---------- Rendering ---------- */
+function render(){renderHud();renderTabs();renderLot();renderOrders();renderGarage();renderLog();renderSheet()}
+function renderHud(){
+  $('#hud').innerHTML=`<div class="night"><span>Night</span><b>${String(S.night).padStart(2,'0')}</b></div>
+  <div><span>Cash</span><b>${money(S.cash)}</b></div>
+  <div><span>Attendant back in</span><b class="${S.min<=10?'low':''}">${Math.max(0,S.min)} min</b></div>
+  <div class="heat"><span>Heat</span><div class="bar" role="img" aria-label="Heat ${S.heat} of 100"><i style="width:${S.heat}%"></i></div><b class="${S.heat>=70?'low':''}">${S.heat}</b></div>`;
+}
+function lotMatches(){return S.lot.filter(c=>c&&c.scanned&&c.state==='parked'&&bestOrder(c)).length}
+function renderTabs(){
+  const n=lotMatches();
+  $('#tabs').innerHTML=[['lot','Lot'],['orders','Orders'],['garage','Garage'],['logbook','Logbook']].map(([t,l])=>
+    `<button class="${S.tab===t?'on':''}" data-act="tab" data-t="${t}" ${S.tab===t?'aria-current="page"':''}>${l}${t==='orders'&&n?` <em>${n}</em>`:''}</button>`).join('');
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='view-'+S.tab));
+}
+function renderLot(){
+  const anyScan=S.lot.some(c=>c&&c.scanned);
+  $('#hint').innerHTML=S.night===1&&!anyScan?`<p class="hint">Tap a parked car to scan it. Scans and locks eat minutes, and the attendant is back in ${S.min}.</p>`:'';
+  $('#lot').innerHTML=S.lot.map((c,i)=>{
+    const flip=Math.floor(i/4)===1?' flip':'';
+    if(!c)return `<div class="stall"><span class="num">${stallName(i)}</span></div>`;
+    const m=M[c.m];
+    if(c.state==='gone')return `<div class="stall gone"><span class="num">${stallName(i)}</span><span class="tag">${c.bait?'BAIT':'TAKEN'}</span></div>`;
+    const want=c.scanned&&c.state==='parked'&&bestOrder(c);
+    const trk=c.scanned&&c.sig;
+    const mark=want?'<span class="mark want">WANTED</span>':trk?'<span class="mark trk">TRK</span>':'';
+    const cls=c.state==='locked'?'locked':c.scanned?'scanned':'unscanned';
+    const tag=c.state==='locked'?'ALARM':c.scanned?m.name:'scan';
+    const label=`Stall ${stallName(i)}: ${c.scanned?full(c)+(c.state==='locked'?', alarm tripped':''):'unscanned '+PAINTS[c.paint][0].toLowerCase()+' car, tap to scan'}`;
+    return `<button class="stall ${cls}${flip}" data-act="car" data-i="${i}" aria-label="${label}"><span class="num">${stallName(i)}</span>${mark}<span class="car">${carSVG(m.shape,PAINTS[c.paint][1])}</span><span class="tag">${tag}</span></button>`;
+  }).join('');
+  let s='';
+  for(let i=0;i<slots();i++){
+    const c=S.carried[i];
+    s+=c?`<span class="slot full${c.hot?' hot':''}">${M[c.m].name}${c.hot?' (hot)':''}</span>`:'<span class="slot">Free driver</span>';
+  }
+  $('#tray').innerHTML=`<div class="slots">${s}</div><button class="btn${S.carried.length?' go':''}" data-act="endnight">Call it a night</button>`;
+}
+function renderOrders(){
+  $('#orders').innerHTML=`<h2 class="vh">Wish list</h2><p class="sub">Buyers pay a multiple of fence value for exactly what they asked for. An order comes off the list when it is filled or runs out of nights.</p>`+
+  S.orders.map(o=>{
+    const tag=BUYERS.find(b=>b[0]===o.buyer)[1];
+    const hand=S.carried.some(c=>matches(c,o));
+    const at=S.lot.map((c,i)=>c&&c.scanned&&c.state==='parked'&&matches(c,o)?stallName(i):null).filter(Boolean);
+    const live=hand?'In hand. Pays out when you call it a night.':at.length?'On the lot tonight: stall '+at.join(', '):'';
+    return `<article class="card"><h3>${o.buyer} wants ${wantText(o)}</h3>
+    <p class="meta">${o.buyer}, ${tag}. ${o.minCond?'Condition '+o.minCond+'% or better.':'Any condition.'}</p>
+    <p class="meta"><b class="amber">${o.mult.toFixed(2)}x fence</b> · ${o.nights} night${o.nights>1?'s':''} left</p>
+    ${live?`<p class="live">${live}</p>`:''}</article>`;
+  }).join('');
+}
+function renderGarage(){
+  let h=`<h2 class="vh">Garage</h2><p class="sub">${money(S.cash)} on hand. Retirement fund: ${money(Math.min(S.cash,GOAL))} of ${money(GOAL)}.</p>`;
+  SHOP.forEach(it=>{
+    const lvl=S.up[it.k],lv=it.lv[lvl];
+    h+=`<article class="card split"><div><h3>${it.name} <span class="pips">${'●'.repeat(lvl)}<i>${'●'.repeat(it.lv.length-lvl)}</i></span></h3>
+    <p class="meta">${lv?lv.n+'. '+lv.d:'Fully upgraded.'}</p></div>
+    ${lv?`<button class="btn" data-act="buy" data-k="${it.k}" ${S.cash<lv.c?'disabled':''}>${money(lv.c)}</button>`:''}</article>`;
+  });
+  h+=`<article class="card split"><div><h3>Jammer charges: ${S.jam} of ${JAM_MAX}</h3><p class="meta">One charge kills one tracker as you drive off. Without one, a tracked car is hot: +20 heat and 30% off its payout.</p></div>
+  <button class="btn" data-act="jam" ${S.cash<JAM_COST||S.jam>=JAM_MAX?'disabled':''}>${money(JAM_COST)}</button></article>`;
+  h+=`<article class="card split"><div><h3>Lay low tonight</h3><p class="meta">Skip the lot. Heat drops by 35, and every order loses a night.${S.carried.length?' Deliver the cars you are holding first.':''}</p></div>
+  <button class="btn" data-act="laylow" ${S.carried.length?'disabled':''}>Stay in</button></article>`;
+  h+=`<article class="card"><h3>How a night works</h3>
+  <p class="meta">You get 60 minutes. A scan costs ${scanCost()} and each lock stop costs 3. Run the clock out and the attendant spots you: +8 heat.</p>
+  <p class="meta">Missing a lock adds heat. Three misses trips the alarm. Heat cools every night and the run ends at 100.</p>
+  <p class="meta">First delivery of each model pays a 10% logbook bonus.</p></article>`;
+  h+=`<div class="row"><button class="btn quiet" data-act="sound" aria-pressed="${S.sound}">Sound: ${S.sound?'on':'off'}</button><button class="btn quiet" data-act="restart">Start a new run</button></div>
+  <p class="sub">Best run: ${money(Math.max(S.best.cash,S.cash))}, night ${Math.max(S.best.night,S.night)}. The logbook carries over between runs.</p>`;
+  $('#garage').innerHTML=h;
+}
+function renderLog(){
+  const done=MODELS.filter(m=>S.log[m.id]&&S.log[m.id].d).length;
+  $('#logbook').innerHTML=`<h2 class="vh">Logbook</h2><p class="sub">${done} of ${MODELS.length} models delivered. Scan a car to identify it, deliver one to stamp it.</p><div class="log">`+
+  MODELS.map(m=>{
+    const l=S.log[m.id];
+    if(!l)return `<div class="cell unseen">${carSVG(m.shape,'#888')}<b>Not seen yet</b><span>${m.cls}</span></div>`;
+    return `<div class="cell${l.d?' done':''}">${carSVG(m.shape,l.d?'#ffb02e':'#8a8497')}<b>${m.make} ${m.name}</b><span>${l.d?'Delivered '+l.d:'Scanned '+l.s}</span></div>`;
+  }).join('')+'</div>';
+}
+function readHTML(i){
+  const c=S.lot[i],m=M[c.m],o=c.state==='parked'?bestOrder(c):null,stops=STOPS[c.sec-1];
+  const lo=Math.round(c.value*.8/50)*50,hi=Math.round(c.value*1.2/50)*50;
+  const trk=c.lvl>=1?(c.tracker?'<span class="bad">Tracker fitted</span>':'<span class="good">Clear</span>')
+    :(c.sig?'<span class="bad">Faint signal</span>':'<span class="good">No signal</span>')+' <span class="sub">(unverified, right 4 times in 5)</span>';
+  const cond=c.lvl>=1?`<b>${c.cond}%</b> ${band(c.cond)}<span class="cbar"><i style="width:${c.cond}%"></i></span>`:`<b>${band(c.cond)}</b>`;
+  const val=c.lvl>=1?`<b>${money(c.value)}</b>`:`<b>${money(lo)} to ${money(hi)}</b>`;
+  let notes='';
+  if(c.bait&&c.lvl>=2)notes+=`<p class="note bad"><b>Bait car.</b> Plates trace to a police fleet account. Walk away.</p>`;
+  else if(c.bait&&c.lvl===1)notes+=`<p class="note">Something is off. Nothing this clean gets left on a lot like this.</p>`;
+  if(o)notes+=`<p class="note"><b>${o.buyer} wants this.</b> Pays ${o.mult.toFixed(2)}x fence${c.lvl>=1?', about '+money(payout(c,o)):''}.</p>`;
+  if(c.state==='locked')notes+=`<p class="note bad">Alarm tripped. This one is locked down until tomorrow.</p>`;
+  const noRoom=S.carried.length>=slots();
+  return `<h2><small>STALL ${stallName(i)} · ${m.cls.toUpperCase()} · ${c.plate}</small>${m.make} ${m.name} '${String(c.year).slice(2)}</h2>
+  <dl class="read">
+    <dt>Security</dt><dd><span class="pips">${'●'.repeat(c.sec)}<i>${'●'.repeat(5-c.sec)}</i></span> ${SEC[c.sec]}</dd>
+    <dt>Tracker</dt><dd>${trk}</dd>
+    <dt>Condition</dt><dd>${cond}</dd>
+    <dt>Fence value</dt><dd>${val}</dd>
+    <dt>Paint</dt><dd>${PAINTS[c.paint][0]}</dd>
+  </dl>${notes}
+  <div class="row">${c.state==='parked'?`<button class="btn go" data-act="take" data-i="${i}" data-focus ${noRoom?'disabled':''}>Take it<small>${noRoom?'No free driver':stops+' lock'+(stops>1?'s':'')+', '+stops*3+' min or more'}</small></button>`:''}
+  <button class="btn" data-act="close" ${c.state==='parked'?'':'data-focus'}>Leave it</button></div>`;
+}
+function bypassHTML(){
+  const c=S.lot[B.i],m=M[c.m];
+  let pips='';for(let k=0;k<B.stops;k++)pips+=`<i class="${k<B.done?'on':''}"></i>`;
+  return `<h2><small>${SEC[c.sec].toUpperCase()} · LOCK ${Math.min(B.done+1,B.stops)} OF ${B.stops}</small>${m.make} ${m.name}</h2>
+  <div class="track" aria-hidden="true"><div class="zone" style="left:${B.c-B.w/2}%;width:${B.w}%"></div><div class="needle" id="needle" style="left:${needlePos()}%"></div></div>
+  <div class="locks">${pips}<span>Stop the needle in the green.</span><span class="x">${3-B.miss} miss${3-B.miss===1?'':'es'} left</span></div>
+  <button class="btn go pop" data-act="pop" data-focus>Pop the lock</button>
+  <div class="row"><button class="btn" data-act="roll">Roll for it<small>${Math.round(rollOdds(c)*100)}% to take it, alarm if not · ${B.stops*3} min</small></button>
+  <button class="btn quiet" data-act="walk">Walk away</button></div>`;
+}
+function summaryHTML(){
+  const s=S.summary;
+  let rows=s.lines.map(l=>`<div><p>${l.car}${l.hot?' <span class="bad">(hot)</span>':''}<span>${l.to}${l.bonus?' · first delivery +'+money(l.bonus):''}</span></p><b>${money(l.pay+l.bonus)}</b></div>`).join('');
+  if(!rows)rows=`<div><p>${s.laylow?'You stayed in and kept the blinds shut.':'No cars moved tonight.'}</p><b>${money(0)}</b></div>`;
+  return `<h2><small>NIGHT ${s.night} ${s.laylow?'OFF':'WRAPPED'}</small>${s.total?money(s.total)+' in the bag':s.laylow?'Quiet night':'Empty-handed'}</h2>
+  <div class="rc">${rows}<div class="tot"><span style="color:inherit;font-size:inherit">Cash now</span><span style="color:inherit;font-size:inherit">${money(S.cash)}</span></div></div>
+  ${s.forced?'<p class="note bad">The attendant came back while you were still on the lot. +8 heat.</p>':''}
+  <p class="note">Heat ${s.before} → ${s.after}.${s.expired?' '+s.expired+' order'+(s.expired>1?'s':'')+' ran out and '+(s.expired>1?'were':'was')+' replaced.':''}</p>
+  ${s.retired?`<p class="note"><b>${money(GOAL)} banked.</b> You could retire tonight. The lot will still be there tomorrow.</p>`:''}
+  <button class="btn go" data-act="next" data-focus>Start night ${S.night}</button>`;
+}
+function bustedHTML(){
+  return `<h2><small>RUN OVER · NIGHT ${S.night}</small>Heat hit 100</h2>
+  <p>Blue lights at both exits. The scanner goes in the storm drain and the cars you were holding go back to their owners.</p>
+  <div class="rc"><div><p>Cash banked</p><b>${money(S.cash)}</b></div><div><p>Cars taken</p><b>${S.stats.taken}</b></div><div><p>Cars delivered</p><b>${S.stats.delivered}</b></div>
+  <div><p>Best run so far</p><b>${money(S.best.cash)}</b></div></div>
+  <button class="btn go" data-act="restart" data-focus>Start a new run</button>`;
+}
+let lastSheet='';
+function renderSheet(){
+  const el=$('#sheet');let h='',key='';
+  if(S.phase==='busted'){h=bustedHTML();key='bust'}
+  else if(S.summary){h=summaryHTML();key='sum'}
+  else if(ui.sheet&&ui.sheet.type==='read'&&S.lot[ui.sheet.i]){h=readHTML(ui.sheet.i);key='read'+ui.sheet.i}
+  else if(ui.sheet&&ui.sheet.type==='bypass'&&B){h=bypassHTML();key='bypass'}
+  if(h)el.innerHTML=h;
+  el.classList.toggle('open',!!h);$('#backdrop').classList.toggle('open',!!h);
+  if(h&&(key!==lastSheet||key==='bypass')){const f=el.querySelector('[data-focus]:not(:disabled)');if(f)f.focus({preventScroll:true})}
+  lastSheet=key;
+}
+
+/* ---------- Boot ---------- */
+function boot(){
+  if(!S.lot.length){while(S.orders.length<3)S.orders.push(newOrder());S.lot=genLot()}
+  save();render();
+}
+function start(data){
+  let d=data&&data.v===1?data:null;
+  if(!d){try{const raw=localStorage.getItem(KEY);if(raw){const p=JSON.parse(raw);if(p&&p.v===1)d=p}}catch(e){}}
+  S=d||fresh();
+  if(!S.orders||!S.lot||!S.up)S=fresh();
+  boot();
+}
+if(window.claude&&window.claude.hot){
+  window.claude.hot.snapshot(()=>S);
+  if(window.claude.hot.ready)window.claude.hot.ready(start);else start(window.claude.hot.data||{});
+}else start({});
+</script>
+</body>
+</html>

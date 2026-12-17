@@ -7,6 +7,8 @@ Two WebXR apps for the Meta Quest Browser. No build step, no dependencies to ins
 | Golf Range Tools | `golf/` | Swing tempo trainer (3:1 guide tones, club speed, estimated carry) and a putting green that scores start line and pace |
 | Breach Night | `zombies/` | Mixed-reality round-based zombie survival. Zombies enter through the doors and windows in your room scan; points buy 21 weapons, perks and upgrades mounted on your walls |
 
+Also in this repo: `gander/`, a 2D browser game (not WebXR). One self-contained `index.html`: scan parked cars on a night lot for lock tier, tracker, condition and fence value, pop the locks in a timing mini-game, and fill buyers' wish lists while keeping heat under 100. Every make, model and buyer in it is invented. Open `http://localhost:8767/gander/` or the file itself.
+
 ## Put it on the headset
 
 WebXR needs an `https://` address, so the folder has to be hosted somewhere.
