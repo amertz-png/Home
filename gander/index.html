@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gander night shift</title>
-<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. A scanner screen photographs real parked cars, outlines the car, identifies make and model and rolls its game stats (security, tracker, condition, fence value). Stored cars are registered so no other player can take them. You pop the locks in a timing mini-game and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. A camera car-spotting heist game with a garage for keeping and customizing cars, upgrades, a practice lot and a logbook.">
+<meta name="claude:search" content="Gander is an original browser game played on a phone-style screen. A scanner screen photographs real parked cars, outlines the car, identifies make and model and rolls its game stats (security, tracker, condition, fence value). Stored cars are registered so no other player can take them. You pop the locks in a timing mini-game and deliver cars to buyers with rotating wish lists while keeping heat down. Dark asphalt look with sodium-amber lamp light. Each car gets a studio-style cutout image. Players sell cars to each other for game cash at a fixed price or by auction, or sell to the shop. Garage customization, leaderboard and logbook.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Big+Shoulders+Display:wght@700;900&display=swap" rel="stylesheet">
 <style>
@@ -164,6 +164,20 @@ button.bay:hover{border-color:var(--sodium)}
 .bay .pcar{margin:2px 0 8px}
 .hero{display:block;width:100%;max-height:190px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
 
+/* Player market */
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:none;padding:8px 4px;font-size:13.5px;font-weight:600;color:var(--dim)}
+.seg button.on{background:var(--asphalt-3);color:var(--sodium)}
+.lcard{border:1px solid var(--line);border-radius:8px;background:var(--asphalt-3);padding:10px;display:grid;grid-template-columns:118px 1fr;gap:10px;align-items:start}
+.lcard .pic{display:flex;justify-content:center;min-width:0}
+.lcard .pic svg{height:86px;width:auto}
+.lcard .body{display:flex;flex-direction:column;gap:3px;min-width:0}
+.lcard h3{font-size:15px;font-weight:600;line-height:1.2}
+.lcard .meta{color:var(--dim);font-size:13px}
+.lcard .price{font-family:var(--font-display);font-weight:900;font-size:22px;line-height:1.1}
+.lcard .row{margin-top:4px}
+.lcard .btn{padding:8px 10px;font-size:14px}
+
 /* Scanner screen */
 .scanner{position:absolute;inset:0;z-index:3;background:#0b0a10;display:flex;flex-direction:column}
 .scanner [hidden],.scanner[hidden]{display:none}
@@ -276,6 +290,7 @@ button.bay:hover{border-color:var(--sodium)}
     <li><b>Pop.</b> Stop the needle in the green to beat each lock. Miss three times and the alarm goes.</li>
     <li><b>Deliver.</b> Buyers pay well over fence for what is on their list. Everything else goes to salvage.</li>
     <li><b>Keep.</b> A car stored in your garage is registered to you. Nobody else can take it.</li>
+    <li><b>Trade.</b> List a car for other players at a price, put it up for auction, or cash it in at the shop.</li>
     <li><b>Stay cool.</b> Heat at 100 ends the run.</li>
   </ol>
 </aside>
@@ -391,13 +406,14 @@ const COLOR_HEX={white:'#e6dfcd',black:'#34323e',gray:'#646a78',silver:'#a9adb6'
 const COLORS=Object.keys(COLOR_HEX);
 const ID_PROMPT=`You identify cars for a car-spotting game. Look at the photo and pick the single most prominent car, truck, van or SUV. Do not describe people or the location.
 Reply with JSON only, in exactly this shape:
-{"car":true,"make":"","model":"","trim":"","shape":"hatch|sedan|coupe|suv|truck|van","cls":"Economy|Sedan|Van|Utility|Tuner|Sport|Luxury|Classic|Exotic","color":"white|black|gray|silver|red|blue|green|yellow|orange|brown","hex":"#rrggbb","year":2015,"cond":80,"plate":"","box":[0.1,0.2,0.9,0.8],"outline":[[0.1,0.5],[0.2,0.3]]}
+{"car":true,"make":"","model":"","trim":"","shape":"hatch|sedan|coupe|suv|truck|van","cls":"Economy|Sedan|Van|Utility|Tuner|Sport|Luxury|Classic|Exotic","color":"white|black|gray|silver|red|blue|green|yellow|orange|brown","hex":"#rrggbb","year":2015,"cond":80,"plate":"","plateBox":[0.4,0.6,0.5,0.64],"box":[0.1,0.2,0.9,0.8],"outline":[[0.1,0.5],[0.2,0.3]]}
 make and model are the real manufacturer and model name. trim is the trim level or variant if badges or styling show it, else "".
 cls is the game class: Economy = small budget car; Sedan = ordinary family car or crossover; Van = van or minivan; Utility = pickup or large off-road SUV; Tuner = hot hatch or modified import; Sport = sports or muscle car; Luxury = premium brand; Classic = built before 1990; Exotic = supercar.
 year is your best guess at the model year. cond is how clean and undamaged the visible bodywork looks, from 0 to 100. hex is the paint color. If you can tell the make but not the model, put the body style in model.
 plate is the licence plate characters exactly as printed, only if they are clearly legible, else "". It is used only to tell one car from another.
 box is that car's bounding box as fractions of the image width and height between 0 and 1: left, top, right, bottom.
-outline is 14 to 24 points tracing the car's outer silhouette clockwise, wheels included, each [x,y] as fractions between 0 and 1.
+outline is 20 to 36 points tracing the car's outer silhouette clockwise and hugging it closely, wheels and mirrors included, each [x,y] as fractions between 0 and 1.
+plateBox is the licence plate's bounding box in the same fractions, or null if no plate is visible.
 If the photo shows no vehicle, reply {"car":false}.`;
 
 /* ---------- Helpers ---------- */
@@ -468,11 +484,13 @@ let S,B=null,busy=false,toastT=0,sampleFn=null,canImg=null,idBusy=false,pending=
 /* Shared registry: one document per registered car, keyed by a fingerprint of its plate. */
 let dbh=null,userh=null,myId=null,claims=new Map(),names={},board='off';
 const sc={open:false,phase:'aim',label:'',live:null,still:'',w:4,h:3,geo:null,car:-1,note:null,svg:''};
-const ui={sheet:null,confirm:null};
+const ui={sheet:null,confirm:null,mk:'wish',lprice:''};
+let market=[],settling=false;
 function fresh(keep){
   return {v:2,mode:keep?keep.mode:'street',night:1,cash:500,heat:0,min:60,seq:1,up:{scan:0,kit:0,drivers:0,plates:0},jam:1,
     orders:[],lot:[],carried:[],log:keep?keep.log:{},best:keep?keep.best:{cash:0,night:0},
     garage:keep?keep.garage||[]:[],bays:keep?keep.bays||0:0,
+    listed:keep?keep.listed||{}:{},held:keep?keep.held||{}:{},done:keep?keep.done||{}:{},
     tab:'lot',phase:'play',summary:null,sound:keep?keep.sound:true,retired:false,
     stats:{taken:0,delivered:0,earned:0}};
 }
@@ -547,17 +565,19 @@ const bays=()=>BAYS[S.bays||0];
 const gcar=()=>ui.sheet&&ui.sheet.type==='gar'?S.garage.find(c=>c.id===ui.sheet.id):null;
 const plateClean=t=>String(t||'').toUpperCase().replace(/[^A-Z0-9 ]/g,'').slice(0,8);
 const gname=c=>clean(c.nick)||full(c);
-function sellCar(c,o){
-  const pay=o?payout(c,o):scrap(c);
+const dealerPay=c=>r10(worth(c)*.65);
+const dealerOk=c=>c.cond>=70&&!c.hot;
+function sellCar(c,o,ch){
+  const pay=o?payout(c,o):ch==='dealer'?dealerPay(c):scrap(c);
   const l=S.log[logKey(c)]||(S.log[logKey(c)]={s:0,d:0});
   const bonus=l.d?0:r10(pay*.1);
   l.d++;S.cash+=pay+bonus;S.stats.earned+=pay+bonus;S.stats.delivered++;
-  return {pay,bonus,to:o?o.buyer+' (wish list, '+o.mult.toFixed(2)+'x)':'Salvage yard (40%)'};
+  return {pay,bonus,to:o?o.buyer+' (wish list, '+o.mult.toFixed(2)+'x)':ch==='dealer'?'The shop (65%)':'Salvage yard (40%)'};
 }
 function toGarage(c){
   const hex=hexOk(c.hex)||'#646a78';
   S.garage.push({id:uid(),m:c.m,real:c.real,key:c.key,fam:c.fam,hex,stock:hex,pname:c.pname||'Factory paint',year:c.year,cond:c.cond,value:c.value,
-    hot:!!c.hot,thumb:c.thumb||'',card:c.card||'',poly:c.poly||null,fp:c.fp||'',reg:c.reg||'',plate:plateClean(c.plate),nick:'',mods:Object.assign({},STOCK_MODS)});
+    hot:!!c.hot,thumb:c.thumb||'',card:c.card||'',raw:c.raw||'',poly:c.poly||null,fp:c.fp||'',reg:c.reg||'',plate:plateClean(c.plate),nick:'',mods:Object.assign({},STOCK_MODS)});
 }
 function planHaul(){
   const used=new Set();let room=bays()-S.garage.length;
@@ -660,7 +680,7 @@ function takeCar(i){
     if(S.jam>0){S.jam--;c.jammed=true;msg+=' Jammer burned, tracker dark.'}
     else{c.hot=true;msg+=' It has a live tracker and you have no jammer.'}
   }
-  S.carried.push({m:c.m,real:c.real,key:logKey(c),fam:c.fam||(c.real?'':PAINTS[c.paint][2]),hex:paintHex(c),pname:paintName(c),thumb:c.thumb||'',card:c.card||'',poly:c.poly||null,fp:c.fp||'',plate:c.plate||'',year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
+  S.carried.push({m:c.m,real:c.real,key:logKey(c),fam:c.fam||(c.real?'':PAINTS[c.paint][2]),hex:paintHex(c),pname:paintName(c),thumb:c.thumb||'',card:c.card||'',raw:c.raw||'',poly:c.poly||null,fp:c.fp||'',plate:c.plate||'',year:c.year,cond:c.cond,value:c.value,hot:!!c.hot});
   S.stats.taken++;
   toast(msg);
   addHeat(3+(c.hot?20:0));
@@ -731,6 +751,125 @@ function resolveNames(){
   ids.forEach(id=>{names[id]=''});
   Promise.resolve(userh.profiles(ids)).then(ps=>{ids.forEach(id=>{names[id]=clean(ps&&ps[id]&&ps[id].name,32)});renderLog();if(sc.open&&sc.note)renderScanner()}).catch(()=>{});
 }
+/* ---------- Player market: fixed-price listings and auctions, settled from each player's own page ---------- */
+const nextBid=l=>l.bid?r10(Math.max(l.bid+10,l.bid*1.08)):l.price;
+const heldAmt=id=>S.held[id]?+S.held[id].a||0:0;
+function packCar(c){
+  const n=info(c);
+  return {make:n.make,name:n.name,cls:n.cls,shape:n.shape,real:!!c.real,m:c.real?'':c.m||'',hex:c.hex,stock:c.stock||c.hex,pname:c.pname||'',fam:c.fam||'',year:c.year||0,
+    cond:c.cond,value:c.value,hot:!!c.hot,card:[c.view==='raw'?c.raw:'',c.card,c.thumb].map(safeThumb).find(x=>x&&x.length<110000)||'',poly:c.poly||null,fp:c.fp||'',nick:c.nick||'',plate:c.plate||'',mods:c.mods||{}};
+}
+function cleanListing(id,d){
+  if(!d||typeof d.seller!=='string'||!d.seller||!d.car||typeof d.car!=='object')return null;
+  const c=d.car,cls=CLS[c.cls]?c.cls:'Sedan',num=(v,a,b)=>clamp(Math.round(+v)||0,a,b),mods={};
+  for(const m of MODS){const v=c.mods&&c.mods[m.k];mods[m.k]=m.opts.some(o=>o[0]===v)?v:STOCK_MODS[m.k]}
+  mods.accent=hexOk(c.mods&&c.mods.accent)||STOCK_MODS.accent;
+  const img=safeThumb(c.card),hex=hexOk(c.hex)||'#646a78',fict=!c.real&&M[c.m]?c.m:'';
+  return {id,seller:d.seller,kind:d.kind==='auction'?'auction':'fixed',price:num(d.price,10,9999990),bid:num(d.bid,0,9999990),
+    bidder:typeof d.bidder==='string'?d.bidder:'',ends:Number.isFinite(+d.ends)?+d.ends:0,status:d.status==='sold'?'sold':'open',
+    buyer:typeof d.buyer==='string'?d.buyer:'',paid:!!d.paid,got:!!d.got,
+    car:{m:fict,make:fict?M[fict].make:clean(c.make)||'Unknown',name:fict?M[fict].name:clean(c.name,40)||cls,cls:fict?M[fict].cls:cls,
+      shape:fict?M[fict].shape:SHAPES.includes(c.shape)?c.shape:CLASS_SHAPE[cls],hex,stock:hexOk(c.stock)||hex,pname:clean(c.pname)||'Paint',
+      fam:COLORS.includes(c.fam)?c.fam:'',year:+c.year>=1900&&+c.year<=2027?Math.round(+c.year):null,cond:num(c.cond,30,100),value:num(c.value,50,500000),
+      hot:!!c.hot,card:img&&img.length<120000?img:'',poly:validPoly(c.poly),fp:/^[0-9a-f]{8,40}$/.test(c.fp||'')?c.fp:'',nick:clean(c.nick,18),plate:plateClean(c.plate),mods}};
+}
+function carFrom(lc){
+  const real=lc.m?undefined:{make:lc.make,name:lc.name,cls:lc.cls,shape:lc.shape};
+  return {id:uid(),m:lc.m||undefined,real,key:real?'r:'+(lc.make+' '+lc.name).toLowerCase():undefined,fam:lc.fam,hex:lc.hex,stock:lc.stock,pname:lc.pname,
+    year:lc.year,cond:lc.cond,value:lc.value,hot:lc.hot,thumb:'',card:lc.card,raw:'',poly:lc.poly,fp:lc.fp,reg:'',plate:lc.plate,nick:lc.nick,mods:Object.assign({},lc.mods)};
+}
+function receive(l){
+  const car=carFrom(l.car);S.garage.push(car);
+  const k=logKey(car),lg=S.log[k]||(S.log[k]={s:0,d:0});lg.d++;
+  if(car.real){lg.make=car.real.make;lg.label=car.real.make+' '+car.real.name;lg.cls=car.real.cls;lg.shape=car.real.shape;lg.hex=car.hex;lg.thumb=lg.thumb||car.card}
+  if(car.fp&&dbh)dbh.doc('claims/'+car.fp).set({owner:myId,cls:info(car).cls,v:car.value,at:new Date().toISOString()}).then(()=>{car.reg='ok';save()}).catch(()=>{});
+  toast(gname(car)+' is in your garage.');
+}
+function returnListed(id){const e=S.listed[id];if(e&&e.car){S.garage.push(e.car)}delete S.listed[id]}
+async function listCar(c,kind,price,hours){
+  if(!dbh||!myId){toast('The player market is not available in this copy.');return}
+  const lid=Date.now().toString(36)+Math.random().toString(36).slice(2,10),ref=dbh.doc('market/'+lid);
+  S.listed[lid]={car:c,t:Date.now()};S.garage=S.garage.filter(x=>x.id!==c.id);save();render();
+  try{
+    await ref.set({seller:myId,kind,price,bid:0,bidder:'',ends:kind==='auction'?Date.now()+hours*3600000:0,status:'open',buyer:'',paid:false,got:false,at:Date.now(),car:packCar(c)});
+    toast(kind==='auction'?'Auction started at '+money(price)+'.':'Listed for '+money(price)+'.');
+  }catch(e){returnListed(lid);save();render();toast('Could not list it. It is back in your garage.')}
+}
+async function buyListing(id){
+  const l=market.find(x=>x.id===id);
+  if(!l||!dbh||l.status!=='open'||l.kind!=='fixed'||l.seller===myId||S.held[id])return;
+  if(S.cash<l.price){toast('You need '+money(l.price)+' for that.');return}
+  if(S.garage.length>=bays()){toast('No empty bay. Sell a car or add bays first.');return}
+  S.cash-=l.price;S.held[id]={a:l.price,t:Date.now()};save();render();
+  try{
+    const ref=dbh.doc('market/'+id),lease=await ref.acquire({holder:myId,ttlMs:8000});
+    const snap=lease.acquired?await ref.get():null,d=snap&&snap.exists?snap.data():null;
+    if(!d||d.status!=='open'||Math.round(+d.price)!==l.price)throw new Error('gone');
+    await ref.update({status:'sold',buyer:myId});
+  }catch(e){S.cash+=heldAmt(id);delete S.held[id];save();render();toast('That car was just sold or changed. Nothing was charged.')}
+}
+async function bidListing(id){
+  const l=market.find(x=>x.id===id);
+  if(!l||!dbh||l.status!=='open'||l.kind!=='auction'||l.seller===myId||Date.now()>=l.ends)return;
+  if(l.bidder===myId){toast('You already hold the top bid.');return}
+  try{
+    const ref=dbh.doc('market/'+id),lease=await ref.acquire({holder:myId,ttlMs:8000});
+    if(!lease.acquired){toast('Someone else is bidding right now. Try again in a moment.');return}
+    const snap=await ref.get(),d=cleanListing(id,snap.exists?snap.data():null);
+    if(!d||d.status!=='open'||Date.now()>=d.ends){toast('That auction has ended.');return}
+    const amt=nextBid(d);
+    if(S.cash<amt){toast('The next bid is '+money(amt)+' and you have '+money(S.cash)+'.');return}
+    S.cash-=amt;S.held[id]={a:amt,t:Date.now()};save();render();
+    try{await ref.update({bid:amt,bidder:myId});beep(760);toast('You lead at '+money(amt)+'. The money is held until you win or are outbid.')}
+    catch(e){S.cash+=amt;delete S.held[id];save();render();toast('The bid did not go through. Nothing was charged.')}
+  }catch(e){toast('The market could not be reached.')}
+}
+async function cancelListing(id){
+  const l=market.find(x=>x.id===id);
+  if(!l||!dbh||l.seller!==myId||l.status!=='open')return;
+  if(l.kind==='auction'&&l.bidder){toast('It already has a bid, so the auction has to run.');return}
+  try{
+    const ref=dbh.doc('market/'+id),lease=await ref.acquire({holder:myId,ttlMs:8000});
+    const snap=lease.acquired?await ref.get():null,d=snap&&snap.exists?snap.data():null;
+    if(!d||d.status!=='open'||d.bidder){toast('It was just sold or bid on.');return}
+    await ref.delete();returnListed(id);save();render();toast('Listing cancelled. The car is back in your garage.');
+  }catch(e){toast('The market could not be reached.')}
+}
+async function settle(fresh){
+  if(settling||!dbh||!myId)return;
+  settling=true;let ch=false;
+  try{
+    const now=Date.now(),ids=new Set(market.map(l=>l.id));
+    for(const l of market){
+      const ref=dbh.doc('market/'+l.id),mineS=l.seller===myId,mineB=l.buyer===myId;
+      if(l.status==='open'&&l.kind==='auction'&&l.ends&&now>l.ends){
+        if(l.bidder&&(mineS||l.bidder===myId))await ref.update({status:'sold',buyer:l.bidder,price:l.bid});
+        else if(!l.bidder&&mineS){returnListed(l.id);ch=true;await ref.delete();toast('No bids. Your car is back in the garage.')}
+        continue;
+      }
+      if(l.status!=='sold')continue;
+      if(mineS&&!S.done['p'+l.id]){
+        S.done['p'+l.id]=1;S.cash+=l.price;S.stats.earned+=l.price;delete S.listed[l.id];ch=true;save();
+        beep(760);toast((l.car.nick||l.car.make+' '+l.car.name)+' sold to another player for '+money(l.price)+'.');
+        if(l.got)await ref.delete();else await ref.update({paid:true});
+      }else if(mineB&&!S.done['g'+l.id]){
+        S.done['g'+l.id]=1;S.cash+=heldAmt(l.id)-l.price;delete S.held[l.id];receive(l);ch=true;save();
+        if(l.paid)await ref.delete();else await ref.update({got:true});
+      }else if(l.paid&&l.got&&(mineS||mineB))await ref.delete();
+    }
+    if(fresh){
+      for(const id of Object.keys(S.held)){
+        const l=market.find(x=>x.id===id),h=S.held[id];
+        const dead=!l||(l.status==='sold'&&l.buyer!==myId)||(l.status==='open'&&l.kind==='auction'&&l.bidder!==myId)||(l.status==='open'&&l.kind==='fixed'&&now-(+h.t||0)>30000);
+        if(dead){S.cash+=heldAmt(id);delete S.held[id];ch=true;if(l&&l.kind==='auction')toast('You were outbid on the '+l.car.name+'. '+money(+h.a||0)+' is back in your cash.')}
+      }
+      for(const id of Object.keys(S.listed))if(!ids.has(id)&&now-(+S.listed[id].t||0)>60000){returnListed(id);ch=true}
+      for(const k of Object.keys(S.done))if(!ids.has(k.slice(1)))delete S.done[k];
+    }
+  }catch(e){}
+  settling=false;
+  if(ch){save();render()}
+}
 function initShared(){
   Promise.all([window.claude.use('db'),window.claude.use('user')]).then(async([d,u])=>{
     if(!d||!u)return;
@@ -743,6 +882,14 @@ function initShared(){
       claims=m;if(!snap.metadata.fromCache){clearTimeout(late);board='ok'}
       resolveNames();renderLog();
     },()=>{clearTimeout(late);dbh=null;board='off';renderLog()});
+    d.collection('market').onSnapshot(snap=>{
+      market=snap.docs.map(x=>cleanListing(x.id,x.data())).filter(Boolean);
+      const ids=[...new Set(market.flatMap(l=>[l.seller,l.bidder,l.buyer]).filter(Boolean))].filter(i=>i!==myId&&!(i in names));
+      if(ids.length&&userh){ids.forEach(i=>{names[i]=''});Promise.resolve(userh.profiles(ids)).then(ps=>{ids.forEach(i=>{names[i]=clean(ps&&ps[i]&&ps[i].name,32)});renderOrders()}).catch(()=>{})}
+      renderOrders();settle(!snap.metadata.fromCache);
+    },()=>{market=[];renderOrders()});
+    setInterval(()=>{settle(false);if(S.tab==='orders'&&ui.mk==='players')renderOrders()},20000);
+    render();
   }).catch(()=>{});
 }
 
@@ -773,14 +920,72 @@ function geometry(id){
   if(!poly.length){const [a,b,c,d]=box,w=c-a,h=d-b;poly=[[a+w*.14,b+h*.32],[a+w*.3,b+h*.05],[a+w*.7,b+h*.05],[c-w*.1,b+h*.32],[c,b+h*.5],[c,d-h*.12],[c-w*.07,d],[a+w*.07,d],[a,d-h*.12],[a,b+h*.5]]}
   return {box,poly,guess};
 }
-function cropCard(shot,geo){
+/* Studio cutout: polygon prior + colour histograms decide the uncertain band, result goes on a clean backdrop. */
+function boxBlur(a,w,h,r){
+  const t=new Float32Array(a.length),o=new Float32Array(a.length),d=2*r+1;
+  for(let y=0;y<h;y++){let s=0;const row=y*w;
+    for(let x=-r;x<=r;x++)s+=a[row+Math.min(w-1,Math.max(0,x))];
+    for(let x=0;x<w;x++){t[row+x]=s/d;s+=a[row+Math.min(w-1,x+r+1)]-a[row+Math.max(0,x-r)]}}
+  for(let x=0;x<w;x++){let s=0;
+    for(let y=-r;y<=r;y++)s+=t[Math.min(h-1,Math.max(0,y))*w+x];
+    for(let y=0;y<h;y++){o[y*w+x]=s/d;s+=t[Math.min(h-1,y+r+1)*w+x]-t[Math.max(0,y-r)*w+x]}}
+  return o;
+}
+function studioCut(src,poly){
+  const w=src.width,h=src.height,n=w*h,img=src.getContext('2d').getImageData(0,0,w,h),px=img.data;
+  const mc=document.createElement('canvas');mc.width=w;mc.height=h;const g=mc.getContext('2d');
+  g.beginPath();poly.forEach((p,i)=>i?g.lineTo(p[0]*w,p[1]*h):g.moveTo(p[0]*w,p[1]*h));g.closePath();g.fill();
+  const ma=g.getImageData(0,0,w,h).data;let m=new Float32Array(n);
+  for(let i=0;i<n;i++)m[i]=ma[i*4+3]/255;
+  const r=Math.max(3,Math.round(Math.max(w,h)*.04));
+  m=boxBlur(boxBlur(m,w,h,r),w,h,r);
+  const F=new Float32Array(4096).fill(.5),K=new Float32Array(4096).fill(.5);let nf=2048,nk=2048;
+  const bin=i=>((px[i*4]>>4)<<8)|((px[i*4+1]>>4)<<4)|(px[i*4+2]>>4);
+  for(let i=0;i<n;i++){if(m[i]>.92){F[bin(i)]++;nf++}else if(m[i]<.08){K[bin(i)]++;nk++}}
+  let a=new Float32Array(n);
+  for(let i=0;i<n;i++){
+    const v=m[i];
+    if(v>.985)a[i]=1;else if(v<.015)a[i]=0;
+    else{const b=bin(i);a[i]=1/(1+Math.exp(-(Math.log((F[b]/nf)/(K[b]/nk))+1.6*Math.log(v/(1-v)))))}
+  }
+  a=boxBlur(a,w,h,2);
+  let top=h,bot=0,lft=w,rgt=0;
+  for(let i=0;i<n;i++){const t=Math.min(1,Math.max(0,(a[i]-.38)/.24));a[i]=t*t*(3-2*t);
+    if(a[i]>.5){const y=(i/w)|0,x=i%w;if(y<top)top=y;if(y>bot)bot=y;if(x<lft)lft=x;if(x>rgt)rgt=x}}
+  let cov=0;for(let i=0;i<n;i++)cov+=a[i];
+  if(cov/n<.12||cov/n>.93)return null;
+  const out=document.createElement('canvas');out.width=w;out.height=h;const o=out.getContext('2d');
+  const bg=o.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#f6f4ef');bg.addColorStop(.62,'#ecebe6');bg.addColorStop(.63,'#dcdad3');bg.addColorStop(1,'#e9e7e1');
+  o.fillStyle=bg;o.fillRect(0,0,w,h);
+  if(bot>top){const sh=o.createRadialGradient((lft+rgt)/2,bot,1,(lft+rgt)/2,bot,(rgt-lft)*.58);sh.addColorStop(0,'rgba(20,18,27,.38)');sh.addColorStop(1,'rgba(20,18,27,0)');
+    o.save();o.translate(0,bot);o.scale(1,.13);o.translate(0,-bot);o.fillStyle=sh;o.fillRect(0,bot-h*4,w,h*8);o.restore()}
+  const base=o.getImageData(0,0,w,h),bp=base.data;
+  for(let i=0;i<n;i++){const t=a[i],j=i*4;bp[j]=px[j]*t+bp[j]*(1-t);bp[j+1]=px[j+1]*t+bp[j+1]*(1-t);bp[j+2]=px[j+2]*t+bp[j+2]*(1-t)}
+  o.putImageData(base,0,0);
+  return out;
+}
+function validPoly(v){
+  const pts=Array.isArray(v)?v.filter(p=>Array.isArray(p)&&p.length===2&&Number.isFinite(+p[0])&&Number.isFinite(+p[1])).slice(0,48).map(p=>[clamp(+p[0],0,1),clamp(+p[1],0,1)]):[];
+  return pts.length>=6?pts:null;
+}
+function cropCard(shot,geo,plateBox){
   const W=shot.cv.width,H=shot.cv.height,b=geo.box,px=(b[2]-b[0])*.06,py=(b[3]-b[1])*.08;
+  const pb=Array.isArray(plateBox)&&plateBox.length===4?plateBox.map(Number):null;
+  if(pb&&pb.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&pb[2]>pb[0]&&pb[3]>pb[1]&&pb[2]-pb[0]<.4&&pb[3]-pb[1]<.3){
+    const g=shot.cv.getContext('2d'),mx=(pb[2]-pb[0])*.15*W,my=(pb[3]-pb[1])*.2*H;
+    g.fillStyle='#2b2a33';g.fillRect(pb[0]*W-mx,pb[1]*H-my,(pb[2]-pb[0])*W+2*mx,(pb[3]-pb[1])*H+2*my);
+  }
   const x0=clamp(b[0]-px,0,1),y0=clamp(b[1]-py,0,1),x1=clamp(b[2]+px,0,1),y1=clamp(b[3]+py,0,1);
   const sw=Math.max(8,(x1-x0)*W),sh=Math.max(8,(y1-y0)*H);
-  const out=max=>{const k=Math.min(1,max/sw),cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(sw*k));cv.height=Math.max(1,Math.round(sh*k));cv.getContext('2d').drawImage(shot.cv,x0*W,y0*H,sw,sh,0,0,cv.width,cv.height);return cv};
+  const k=Math.min(1,480/sw),cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(sw*k));cv.height=Math.max(1,Math.round(sh*k));
+  cv.getContext('2d').drawImage(shot.cv,x0*W,y0*H,sw,sh,0,0,cv.width,cv.height);
   const r3=v=>Math.round(clamp(v,0,1)*1000)/1000;
-  return {card:out(480).toDataURL('image/jpeg',.72),thumb:out(200).toDataURL('image/jpeg',.6),
-    poly:geo.guess?null:geo.poly.map(p=>[r3((p[0]-x0)/(x1-x0)),r3((p[1]-y0)/(y1-y0))])};
+  const poly=geo.guess?null:geo.poly.map(p=>[r3((p[0]-x0)/(x1-x0)),r3((p[1]-y0)/(y1-y0))]);
+  let cut=null;
+  if(poly){try{cut=studioCut(cv,poly)}catch(e){cut=null}}
+  const main=cut||cv,t=document.createElement('canvas'),tk=Math.min(1,200/main.width);
+  t.width=Math.max(1,Math.round(main.width*tk));t.height=Math.max(1,Math.round(main.height*tk));t.getContext('2d').drawImage(main,0,0,t.width,t.height);
+  return {card:main.toDataURL('image/jpeg',.78),raw:cut?cv.toDataURL('image/jpeg',.7):'',thumb:t.toDataURL('image/jpeg',.6),poly};
 }
 const aimLabel=()=>sc.live?'Aim at a parked car':'Tap the shutter to open the camera';
 function scSet(phase,label){sc.phase=phase;if(label!=null)sc.label=label;renderScanner()}
@@ -861,7 +1066,7 @@ async function onPhoto(file){
   if(!sc.open)return;
   if(id&&id.car===false){scSet('aim','No car found. Get the whole car in the frame.');return}
   if(id&&id.car){
-    const n=normalize(id),geo=geometry(id),media=cropCard(shot,geo);
+    const n=normalize(id),geo=geometry(id),media=cropCard(shot,geo,id.plateBox);
     n.fp=await fingerprint(id.plate);
     sc.geo=geo;present(n,media);return;
   }
@@ -896,7 +1101,7 @@ function parkReal(n,media){
   const car={id:uid(),real:{make:n.make,name:n.name,cls:n.cls,shape:n.shape},key,fam:n.fam,hex:n.hex,
     pname:n.fam[0].toUpperCase()+n.fam.slice(1),year:n.year,cond:bait?Math.max(n.cond,94):n.cond,
     sec:RI(c.sec[0],c.sec[1]),tracker:bait?false:Math.random()<c.trk,bait,
-    thumb:safeThumb(media&&media.thumb),card:safeThumb(media&&media.card),poly:media&&media.poly||null,fp:n.fp||'',
+    thumb:safeThumb(media&&media.thumb),card:safeThumb(media&&media.card),raw:safeThumb(media&&media.raw),poly:media&&media.poly||null,fp:n.fp||'',
     scanned:true,lvl:S.up.scan,sig:false,state:'parked'};
   car.value=r10(CLASS_BASE[n.cls]*(.45+.55*car.cond/100)*R(.85,1.15));
   car.sig=car.lvl>=1?car.tracker:(Math.random()<.8?car.tracker:!car.tracker);
@@ -910,7 +1115,7 @@ function parkReal(n,media){
 }
 const lum=h=>(parseInt(h.slice(1,3),16)*.2126+parseInt(h.slice(3,5),16)*.7152+parseInt(h.slice(5,7),16)*.0722)/255;
 function photoHTML(c){
-  const src=safeThumb(c.card||c.thumb);if(!src)return '';
+  const src=safeThumb(c.view==='raw'&&c.raw?c.raw:c.card||c.thumb);if(!src)return '';
   let layers='';
   if(c.stock&&hexOk(c.hex)&&c.hex!==c.stock){
     const pts=Array.isArray(c.poly)?c.poly.filter(p=>Array.isArray(p)&&Number.isFinite(+p[0])&&Number.isFinite(+p[1])):[];
@@ -973,7 +1178,21 @@ const ACT={
     if(!c.keep&&S.carried.filter(x=>x.keep).length>=bays()-S.garage.length){toast('No empty bay. Sell a car or add bays in the Garage tab.');return}
     c.keep=!c.keep;
   },
-  gopen(d){ui.sheet={type:'gar',id:+d.id};ui.confirm=null},
+  gopen(d){ui.sheet={type:'gar',id:+d.id};ui.confirm=null;ui.lprice=''},
+  mk(d){ui.mk=d.v},
+  photo(d){const c=gcar();if(c)c.view=d.v==='raw'?'raw':''},
+  glist(d){
+    const c=gcar();if(!c)return;
+    const price=clamp(Math.round((parseInt(String(ui.lprice).replace(/[^0-9]/g,''),10)||r10(worth(c)*1.2))/10)*10,10,9999990);
+    ui.sheet=null;ui.confirm=null;S.tab='orders';ui.mk='players';
+    listCar(c,d.kind==='auction'?'auction':'fixed',price,+d.h||24);
+  },
+  buy(d){
+    if(d.id){buyListing(d.id);return 'skip'}
+    buy(d.k);
+  },
+  bid(d){bidListing(d.id);return 'skip'},
+  unlist(d){cancelListing(d.id);return 'skip'},
   bay(){const c=BAY_COST[S.bays||0];if(c&&S.cash>=c){S.cash-=c;S.bays=(S.bays||0)+1;beep(760);toast('Bays added. Room for '+bays()+' cars.')}},
   paint(d){
     const c=gcar(),w=SWATCH[+d.v];if(!c||!w||c.hex===w[1])return;
@@ -994,17 +1213,18 @@ const ACT={
     S.cash-=cost;c.value=r10(v100);c.cond=100;beep(760);toast('Bodywork restored.');
   },
   strip(){const c=gcar();if(c&&c.hot&&S.cash>=STRIP_COST){S.cash-=STRIP_COST;c.hot=false;beep(760);toast('Tracker stripped and binned.')}},
-  gsell(){
-    const c=gcar();if(!c)return;
-    if(ui.confirm!==c.id){ui.confirm=c.id;return}
-    const o=bestOrder(c),r=sellCar(c,o);
+  gsell(d){
+    const c=gcar(),ch=d.ch;if(!c)return;
+    if(ch==='dealer'&&!dealerOk(c))return;
+    if(ui.confirm!==c.id+':'+ch){ui.confirm=c.id+':'+ch;return}
+    const o=ch==='order'?bestOrder(c):null;if(ch==='order'&&!o)return;
+    const r=sellCar(c,o,ch);
     if(o){S.orders=S.orders.filter(x=>x.id!==o.id);while(S.orders.length<3)S.orders.push(newOrder())}
     S.garage=S.garage.filter(x=>x.id!==c.id);ui.sheet=null;ui.confirm=null;releaseClaim(c.fp);
     if(!S.retired&&S.cash>=GOAL)S.retired=true;
     beep(760);toast(gname(c)+' sold for '+money(r.pay+r.bonus)+'.');
   },
   next(){S.summary=null;S.tab='lot'},
-  buy(d){buy(d.k)},
   jam(){if(S.cash>=JAM_COST&&S.jam<JAM_MAX){S.cash-=JAM_COST;S.jam++;beep(760)}},
   laylow(){if(!S.carried.length)endNight({laylow:true})},
   sound(){S.sound=!S.sound},
@@ -1017,6 +1237,7 @@ document.addEventListener('click',e=>{
   afterAction();
 });
 $('#cam').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];e.target.value='';onPhoto(f)});
+document.addEventListener('input',e=>{if(e.target.id==='lprice')ui.lprice=e.target.value});
 document.addEventListener('change',e=>{
   const c=gcar(),t=e.target;if(!c||(t.id!=='nick'&&t.id!=='plt'))return;
   if(t.id==='nick')c.nick=clean(t.value).slice(0,18);else c.plate=plateClean(t.value);
@@ -1042,7 +1263,7 @@ function renderHud(){
 function lotMatches(){return S.lot.filter(c=>c&&c.scanned&&c.state==='parked'&&bestOrder(c)).length}
 function renderTabs(){
   const n=lotMatches();
-  $('#tabs').innerHTML=[['lot','Lot'],['orders','Orders'],['garage','Garage'],['shop','Shop'],['logbook','Log']].map(([t,l])=>
+  $('#tabs').innerHTML=[['lot','Lot'],['orders','Market'],['garage','Garage'],['shop','Shop'],['logbook','Log']].map(([t,l])=>
     `<button class="${S.tab===t?'on':''}" data-act="tab" data-t="${t}" ${S.tab===t?'aria-current="page"':''}>${l}${t==='orders'&&n?` <em>${n}</em>`:''}</button>`).join('');
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='view-'+S.tab));
 }
@@ -1076,8 +1297,38 @@ function renderLot(){
   }
   $('#tray').innerHTML=`<div class="slots">${s}</div><button class="btn${S.carried.length?' go':''}" data-act="endnight">Call it a night</button>`;
 }
+const who=id=>id===myId?'you':clean(names[id],32)||'another player';
+function left(ms){const m=Math.max(0,Math.round(ms/60000));return m>=60?Math.floor(m/60)+'h '+(m%60)+'m':m+' min'}
+function listingHTML(l){
+  const c=l.car,mine=l.seller===myId,now=Date.now(),auc=l.kind==='auction',over=auc&&now>=l.ends,nm=(c.nick?c.nick+' · ':'')+c.make+' '+c.name+(c.year?" '"+String(c.year).slice(2):'');
+  const pic=photoHTML(c)||carSVG(c.shape,c.hex,c.mods),nmods=MODS.filter(m=>c.mods[m.k]!==STOCK_MODS[m.k]).length+(c.hex!==c.stock?1:0);
+  let money1,line,btn='';
+  if(l.status==='sold'){money1=money(l.price);line='Sold to '+who(l.buyer)+'. Settling.'}
+  else if(auc){
+    money1=money(l.bid||l.price);
+    line=(l.bid?'Top bid by '+who(l.bidder):'Opening bid, no bids yet')+' · '+(over?'ended, settling':'ends in '+left(l.ends-now));
+    if(!mine&&!over)btn=l.bidder===myId?'<button class="btn" disabled>You lead</button>':`<button class="btn go" data-act="bid" data-id="${l.id}">Bid ${money(nextBid(l))}</button>`;
+  }else{
+    money1=money(l.price);line='Fixed price';
+    if(!mine)btn=S.held[l.id]?'<button class="btn" disabled>Buying…</button>':`<button class="btn go" data-act="buy" data-id="${l.id}" ${S.cash<l.price?'disabled':''}>Buy for ${money(l.price)}</button>`;
+  }
+  if(mine&&l.status==='open'&&!(auc&&l.bidder))btn=`<button class="btn" data-act="unlist" data-id="${l.id}">Cancel listing</button>`;
+  return `<article class="lcard"><div class="pic">${pic}</div><div class="body"><h3>${nm}</h3>
+  <p class="meta">${c.cls} · ${c.cond}% · fence ${money(c.value)}${nmods?' · '+nmods+' mod'+(nmods>1?'s':''):''}${c.hot?' · live tracker':''}</p>
+  <p class="price">${money1}</p><p class="meta">${mine?'Your listing':'Seller: '+who(l.seller)} · ${line}</p>${btn?`<div class="row">${btn}</div>`:''}</div></article>`;
+}
+function playersHTML(){
+  if(!dbh)return `<p class="sub">The player market is not available in this copy of the game. It needs the shared version, where other players can see your listings.</p>`;
+  const mine=market.filter(l=>l.seller===myId),other=market.filter(l=>l.seller!==myId&&(l.status==='open'||l.buyer===myId));
+  const held=Object.keys(S.held).reduce((t,id)=>t+heldAmt(id),0);
+  return `<p class="sub">Sell cars from your garage to other players for game cash, at a fixed price or by auction. To list one, open it in the Garage tab.${held?' '+money(held)+' of your cash is held on bids.':''}</p>
+  <h3 class="lh">Your listings</h3>${mine.length?mine.map(listingHTML).join(''):'<p class="sub">Nothing listed.</p>'}
+  <h3 class="lh">For sale by other players</h3>${other.length?other.map(listingHTML).join(''):'<p class="sub">No cars on the market right now.</p>'}`;
+}
 function renderOrders(){
-  $('#orders').innerHTML=`<h2 class="vh">Wish list</h2><p class="sub">Buyers pay a multiple of fence value for exactly what they asked for. An order comes off the list when it is filled or runs out of nights.</p>`+
+  const seg=`<h2 class="vh">Market</h2><div class="seg" role="group" aria-label="Which market"><button class="${ui.mk==='wish'?'on':''}" data-act="mk" data-v="wish" aria-pressed="${ui.mk==='wish'}">Buyers' wish list</button><button class="${ui.mk==='players'?'on':''}" data-act="mk" data-v="players" aria-pressed="${ui.mk==='players'}">Player market${market.filter(l=>l.status==='open'&&l.seller!==myId).length?' ('+market.filter(l=>l.status==='open'&&l.seller!==myId).length+')':''}</button></div>`;
+  if(ui.mk==='players'){$('#orders').innerHTML=seg+playersHTML();return}
+  $('#orders').innerHTML=seg+`<p class="sub">Buyers pay a multiple of fence value for exactly what they asked for. An order comes off the list when it is filled or runs out of nights.</p>`+
   S.orders.map(o=>{
     const tag=BUYERS.find(b=>b[0]===o.buyer)[1];
     const hand=S.carried.some(c=>matches(c,o));
@@ -1119,6 +1370,7 @@ function renderShop(){
   <p class="meta">You get 60 minutes. A scan costs ${scanCost()} and each lock stop costs 3. Run the clock out and the attendant spots you: +8 heat.</p>
   <p class="meta">Missing a lock adds heat. Three misses trips the alarm. Heat cools every night and the run ends at 100.</p>
   <p class="meta">First delivery of each model pays a 10% logbook bonus.</p>
+  <p class="meta">The shop buys clean cars from your garage at 65% of fence value: 70% condition or better, no live tracker. Salvage takes anything at 40%.</p>
   <p class="meta">Your garage and logbook carry over between runs. A kept car with a live tracker adds 6 heat a night until you strip it.</p></article>`;
   h+=`<div class="row"><button class="btn quiet" data-act="sound" aria-pressed="${S.sound}">Sound: ${S.sound?'on':'off'}</button><button class="btn quiet" data-act="restart">Start a new run</button></div>
   <p class="sub">Best run: ${money(Math.max(S.best.cash,S.cash))}, night ${Math.max(S.best.night,S.night)}. The logbook carries over between runs.</p>`;
@@ -1147,7 +1399,7 @@ function renderLog(){
   }).join('')+'</div>';
 }
 function readHTML(i,inSc){
-  const c=S.lot[i],m=info(c),o=c.state==='parked'?bestOrder(c):null,stops=STOPS[c.sec-1],hero=inSc?'':safeThumb(c.card||c.thumb);
+  const c=S.lot[i],m=info(c),o=c.state==='parked'?bestOrder(c):null,stops=STOPS[c.sec-1],hero=safeThumb(c.card||c.thumb);
   const lo=Math.round(c.value*.8/50)*50,hi=Math.round(c.value*1.2/50)*50;
   const trk=c.lvl>=1?(c.tracker?'<span class="bad">Tracker fitted</span>':'<span class="good">Clear</span>')
     :(c.sig?'<span class="bad">Faint signal</span>':'<span class="good">No signal</span>')+' <span class="sub">(unverified, right 4 times in 5)</span>';
@@ -1160,7 +1412,7 @@ function readHTML(i,inSc){
   if(c.state==='locked')notes+=`<p class="note bad">Alarm tripped. This one is locked down until tomorrow.</p>`;
   const noRoom=S.carried.length>=slots();
   if(c.real)notes+=`<p class="sub">${c.fp?(dbh?'Plate read. Store this car in your garage and it is registered to you: nobody else can take it.':'Plate read. Stored cars are tracked on this device only in this copy.'):'No plate read, so this car cannot be registered. Reshoot with the plate in frame to claim it.'} Lock tier, tracker and value are game stats, not read from the real car.</p>`;
-  return `${hero?`<img class="hero" src="${hero}" alt="Your photo of this car">`:''}<h2><small>STALL ${stallName(i)} · ${m.cls.toUpperCase()} · ${c.real?(c.fp?'PLATE READ':'NO PLATE'):c.plate}</small>${m.make} ${m.name}${yy(c)}</h2>
+  return `${hero?`<img class="hero" src="${hero}" alt="Studio shot of this car"${inSc?' style="max-height:110px;object-fit:contain;background:#ecebe6"':''}>`:''}<h2><small>STALL ${stallName(i)} · ${m.cls.toUpperCase()} · ${c.real?(c.fp?'PLATE READ':'NO PLATE'):c.plate}</small>${m.make} ${m.name}${yy(c)}</h2>
   <dl class="read">
     <dt>Security</dt><dd><span class="pips">${'●'.repeat(c.sec)}<i>${'●'.repeat(5-c.sec)}</i></span> ${SEC[c.sec]}</dd>
     <dt>Tracker</dt><dd>${trk}</dd>
@@ -1212,7 +1464,7 @@ function haulHTML(){
   <div class="row"><button class="btn go" data-act="confirmnight" data-focus>End the night</button><button class="btn quiet" data-act="close">Back to the lot</button></div>`;
 }
 function garHTML(c){
-  const n=info(c),i=S.garage.indexOf(c),o=bestOrder(c),ph=photoHTML(c),mv=modValue(c),sure=ui.confirm===c.id;
+  const n=info(c),i=S.garage.indexOf(c),o=bestOrder(c),ph=photoHTML(c),mv=modValue(c);
   const regd=!c.real?'':c.fp&&c.reg==='ok'?'<span class="good">Registered to you. Nobody else can take it.</span>':c.fp?'On this device only. The shared registry was not reachable.':'<span class="amber">Not registered. No plate was read, so another player could still claim it.</span>';
   const v100=c.value/(.45+.55*c.cond/100),fix=Math.max(50,r10((v100-c.value)*.6)),price=o?payout(c,o):scrap(c);
   const sw=(act,cur)=>`<div class="sw">`+SWATCH.map((w,k)=>`<button class="swb${cur===w[1]?' on':''}" data-act="${act}" data-v="${k}" style="background:${w[1]}" aria-label="${w[0]}" title="${w[0]}" aria-pressed="${cur===w[1]}"></button>`).join('')+`</div>`;
@@ -1225,7 +1477,8 @@ function garHTML(c){
     <dt>Status</dt><dd>${c.hot?'<span class="bad">Live tracker, +6 heat a night</span>':'<span class="good">Clean</span>'}</dd>
     ${regd?`<dt>Registry</dt><dd>${regd}</dd>`:''}
   </dl>`;
-  if(ph)h+=`<p class="sub">Left: your photo, with the respray and underglow previewed on it. Right: the build sheet for livery, spoiler, glass, kit and roof.</p>`;
+  if(ph)h+=`<p class="sub">Left: the studio shot cut from your photo, with the respray and underglow previewed on it. Right: the build sheet for livery, spoiler, glass, kit and roof.</p>`;
+  if(safeThumb(c.raw))h+=`<div class="opts"><button class="chip${c.view==='raw'?'':' on'}" data-act="photo" data-v="studio" aria-pressed="${c.view!=='raw'}">Studio shot</button><button class="chip${c.view==='raw'?' on':''}" data-act="photo" data-v="raw" aria-pressed="${c.view==='raw'}">Original photo</button></div>`;
   if(o)h+=`<p class="note"><b>${o.buyer} wants this.</b> Pays ${money(price)} as it stands.</p>`;
   h+=`<div class="row"><input class="field" id="nick" maxlength="18" placeholder="Nickname" aria-label="Nickname" autocomplete="off" value="${clean(c.nick)}"><input class="field" id="plt" maxlength="8" placeholder="Plate text" aria-label="Plate text" autocomplete="off" value="${plateClean(c.plate)}"></div>`;
   h+=`<h3 class="lh">Paint: ${clean(c.pname)} · ${money(PAINT_COST)} a respray</h3>`+sw('paint',c.hex);
@@ -1235,7 +1488,14 @@ function garHTML(c){
     if(m.k==='livery')h+=`<h3 class="lh">Accent color for livery and wing · free</h3>`+sw('accent',c.mods.accent);
   });
   if(c.cond<100||c.hot)h+=`<div class="row">${c.cond<100?`<button class="btn" data-act="restore" ${S.cash<fix?'disabled':''}>Restore bodywork<small>${money(fix)} · back to 100%</small></button>`:''}${c.hot?`<button class="btn" data-act="strip" ${S.cash<STRIP_COST?'disabled':''}>Strip the tracker<small>${money(STRIP_COST)}</small></button>`:''}</div>`;
-  h+=`<div class="row"><button class="btn${sure?' go':''}" data-act="gsell">${sure?'Tap again to sell':'Sell it'}<small>${o?o.buyer:'Salvage yard'} pays ${money(price)}</small></button><button class="btn quiet" data-act="close" data-focus>Back to the garage</button></div>`;
+  const sb=(ch,label,amt,off,why)=>`<button class="btn${ui.confirm===c.id+':'+ch?' go':''}" data-act="gsell" data-ch="${ch}" ${off?'disabled':''}>${ui.confirm===c.id+':'+ch?'Tap again to sell':label}<small>${off?why:money(amt)}</small></button>`;
+  h+=`<h3 class="lh">Sell now</h3><div class="row">${o?sb('order',o.buyer,price):''}${sb('dealer','The shop',dealerPay(c),!dealerOk(c),c.hot?'No tracked cars':'Needs 70% condition')}${sb('salvage','Salvage yard',scrap(c))}</div>`;
+  h+=`<h3 class="lh">Sell to another player</h3>`;
+  if(dbh)h+=`<input class="field" id="lprice" inputmode="numeric" maxlength="9" aria-label="Asking price or opening bid in dollars" placeholder="Asking price or opening bid" value="${String(ui.lprice||r10(worth(c)*1.2)).replace(/[^0-9]/g,'')}" autocomplete="off">
+  <div class="row"><button class="btn" data-act="glist" data-kind="fixed">List at this price</button><button class="btn" data-act="glist" data-kind="auction" data-h="1">Auction<small>1 hour</small></button><button class="btn" data-act="glist" data-kind="auction" data-h="24">Auction<small>24 hours</small></button></div>
+  <p class="sub">Listing moves the car out of your garage until it sells, the auction ends or you cancel.</p>`;
+  else h+=`<p class="sub">The player market is not available in this copy of the game.</p>`;
+  h+=`<button class="btn quiet" data-act="close" data-focus>Back to the garage</button>`;
   return h;
 }
 function manualHTML(){
@@ -1278,7 +1538,7 @@ function start(data){
   if(!d){try{const raw=localStorage.getItem(KEY);if(raw){const p=JSON.parse(raw);if(ok(p))d=p}}catch(e){}}
   S=d||fresh();
   if(S.v===1){S.v=2;S.mode='lot'}
-  S.garage=S.garage||[];S.bays=S.bays||0;
+  S.garage=S.garage||[];S.bays=S.bays||0;S.listed=S.listed||{};S.held=S.held||{};S.done=S.done||{};
   if(!S.orders||!S.lot||!S.up)S=fresh();
   boot();
 }
